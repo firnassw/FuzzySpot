@@ -232,6 +232,19 @@ dataset = {n: [float(ss[f"cell_{n}_{j}"]) for j in range(N_CRIT)] for n in ALT_N
 weights = list(DEFAULT_WEIGHTS)
 a_par = float(ss["param_a"])
 b_par = float(ss["param_b"])
+
+# Sanitasi jika nilai session_state terbawa string hasil format_func ketika opsi radio berubah
+if ss.get("selected_method") not in METHODS:
+    ss["selected_method"] = next(
+        (m for m, meta in METHODS.items() if str(ss.get("selected_method", "")).startswith(meta["label"])),
+        "Tsukamoto",
+    )
+if ss.get("selected_alt") not in ALT_NAMES:
+    ss["selected_alt"] = next(
+        (n for n in ALT_NAMES if n in str(ss.get("selected_alt", ""))),
+        ALT_NAMES[0],
+    )
+
 method = ss["selected_method"]
 sel_alt = ss["selected_alt"]
 mcolor = METHODS[method]["color"]
@@ -260,23 +273,26 @@ with st.sidebar:
     """)
 
     md('<div class="side-label">Metode hitung</div>')
-    st.radio(
+    method = st.radio(
         "Metode hitung",
         options=list(METHODS.keys()),
         format_func=lambda m: METHODS[m]["radio"],
         key="selected_method",
         label_visibility="collapsed",
     )
+    mcolor = METHODS[method]["color"]
     md(f'<div class="side-note">{METHODS[method]["desc"]}</div>')
 
     md('<div class="side-label">Tempat nongkrong</div>')
-    st.radio(
+    alt_options = df_sorted["Alternatif"].tolist()
+    sel_alt = st.radio(
         "Tempat nongkrong",
-        options=df_sorted["Alternatif"].tolist(),
+        options=alt_options,
+        index=alt_options.index(sel_alt) if sel_alt in alt_options else 0,
         format_func=lambda n: f"**{n}**  :gray[{rank_label(rank_of[n])}  {num(score_of[n])}]",
-        key="selected_alt",
         label_visibility="collapsed",
     )
+    ss["selected_alt"] = sel_alt
     md('<div class="side-note">Urut dari peringkat terbaik. Tempat yang dipilih dipakai di tab Kurva, Proses, dan What-If.</div>')
 
     md('<div class="side-label">Pengaturan</div>')

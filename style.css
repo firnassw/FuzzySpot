@@ -45,8 +45,12 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 
-html, body, .stApp, [class*="st-emotion-cache"] {
+html, body, .stApp {
   font-family: var(--font);
+}
+
+[data-testid="stIconMaterial"] {
+  font-family: "Material Symbols Rounded" !important;
 }
 
 .stApp {
@@ -58,9 +62,11 @@ html, body, .stApp, [class*="st-emotion-cache"] {
 /* ------------------------------------------------------------------
    Chrome bawaan Streamlit
 ------------------------------------------------------------------- */
-[data-testid="stToolbar"],
 [data-testid="stDecoration"],
 [data-testid="stStatusWidget"],
+[data-testid="stAppDeployButton"],
+[data-testid="stToolbarActions"],
+[data-testid="stMainMenu"],
 #MainMenu,
 footer {
   display: none !important;
@@ -74,828 +80,118 @@ header[data-testid="stHeader"] {
   z-index: 999;
 }
 
+[data-testid="stToolbar"] {
+  background: transparent !important;
+  pointer-events: none;
+}
+
+[data-testid="stToolbar"] [data-testid="stExpandSidebarButton"],
+[data-testid="stToolbar"] button {
+  pointer-events: auto;
+}
+
 /* ------------------------------------------------------------------
    Area utama: rata tengah dengan transisi halus saat sidebar ditutup
 ------------------------------------------------------------------- */
+section[data-testid="stSidebar"] {
+  transition:
+    transform .42s cubic-bezier(.22, 1, .36, 1),
+    min-width .42s cubic-bezier(.22, 1, .36, 1),
+    max-width .42s cubic-bezier(.22, 1, .36, 1) !important;
+  will-change: transform, min-width, max-width;
+}
+
 [data-testid="stMainBlockContainer"],
 section.stMain .block-container,
 .main .block-container {
   max-width: 1320px !important;
   margin-left: auto !important;
   margin-right: auto !important;
-  padding: 1.4rem 2.2rem 4rem !important;
-  transition:
-    max-width .6s var(--ease),
-    padding .6s var(--ease);
+  padding: 1.4rem 2.4rem 4rem 4.6rem !important;
+  transition: max-width .42s cubic-bezier(.22, 1, .36, 1);
 }
 
-/* Sidebar tertutup: konten menyempit dan bergeser ke tengah layar */
+/* Sidebar tertutup: konten menyempit secara mulus dengan durasi & kurva yang sama dengan sidebar */
 .stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stMainBlockContainer"],
 .stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) section.stMain .block-container,
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .main .block-container {
-  max-width: 1080px !important;
-  padding-top: 3.4rem !important;
+.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .main .block-container,
+.stApp:has(button[data-testid="stExpandSidebarButton"]) [data-testid="stMainBlockContainer"],
+.stApp:has(button[data-testid="stExpandSidebarButton"]) section.stMain .block-container,
+.stApp:has(button[data-testid="stExpandSidebarButton"]) .main .block-container {
+  max-width: 1180px !important;
 }
 
-/* Satu momen animasi: header dan tab "mendarat" di tengah saat sidebar ditutup */
-@keyframes settle-center {
-  0%   { opacity: .55; transform: translateX(-56px) scale(.985); }
-  60%  { opacity: 1; }
-  100% { opacity: 1; transform: translateX(0) scale(1); }
-}
-
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .hero,
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .stTabs {
-  animation: settle-center .75s var(--ease) both;
-}
-
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .stTabs {
-  animation-delay: .08s;
-}
-
-/* Tombol buka sidebar: pil melayang yang muncul dengan efek pop */
+/* Tombol buka sidebar: tombol ikon bersih di samping kiri luar hero */
 @keyframes pop-in {
-  0%   { opacity: 0; transform: scale(.6) translateX(-12px); }
-  100% { opacity: 1; transform: scale(1) translateX(0); }
+  0%   { opacity: 0; transform: translateX(-8px) scale(.92); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
 }
 
 [data-testid="stExpandSidebarButton"],
 [data-testid="stSidebarCollapsedControl"],
 [data-testid="collapsedControl"] {
   position: fixed !important;
-  top: 1rem !important;
-  left: 1rem !important;
+  top: 1.4rem !important;
+  left: 1.15rem !important;
   z-index: 1000 !important;
-  animation: pop-in .5s var(--ease) both;
+  animation: pop-in .32s cubic-bezier(.22, 1, .36, 1) .08s both;
 }
 
+button[data-testid="stExpandSidebarButton"],
 [data-testid="stExpandSidebarButton"] button,
 [data-testid="stSidebarCollapsedControl"] button,
 [data-testid="collapsedControl"] button,
 button[aria-label="Expand sidebar"] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 2.6rem !important;
+  height: 2.6rem !important;
+  padding: 0 !important;
   background: var(--surface) !important;
   color: var(--primary) !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 14px !important;
+  border: 1.5px solid var(--line-strong) !important;
+  border-radius: 13px !important;
   box-shadow: var(--shadow-1) !important;
-  transition: transform .25s var(--ease), box-shadow .25s var(--ease), background .2s;
-}
-
-[data-testid="stExpandSidebarButton"] button:hover,
-[data-testid="stSidebarCollapsedControl"] button:hover,
-[data-testid="collapsedControl"] button:hover,
-button[aria-label="Expand sidebar"]:hover {
-  background: var(--primary-soft) !important;
-  transform: translateX(4px);
-  box-shadow: var(--shadow-2) !important;
-}
-
-/* ------------------------------------------------------------------
-   Header (hero)
-------------------------------------------------------------------- */
-.hero {
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1.5rem;
-  flex-wrap: wrap;
-  padding: 1.5rem 1.75rem;
-  margin-bottom: 1.25rem;
-  background: var(--primary-deep);
-  border-radius: var(--radius-lg);
-  color: #FFFFFF;
-  box-shadow: 0 18px 40px -22px rgba(30, 27, 75, .75);
-}
-
-.hero-art {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: .9;
-}
-
-.hero-left,
-.hero-chips {
-  position: relative;
-  z-index: 1;
-}
-
-.hero-left {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  min-width: 260px;
-}
-
-.logo-mark {
-  flex: 0 0 auto;
-  width: 52px;
-  height: 52px;
-  display: grid;
-  place-items: center;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, .1);
-  border: 1px solid rgba(255, 255, 255, .18);
-  transition: transform .4s var(--ease);
-}
-
-.hero:hover .logo-mark { transform: rotate(-6deg) scale(1.05); }
-
-.hero-title {
-  font-size: 1.6rem;
-  font-weight: 800;
-  letter-spacing: -.02em;
-  line-height: 1.15;
-  color: #FFFFFF;
-}
-
-.hero-sub {
-  margin-top: .25rem;
-  font-size: .9rem;
-  color: #C7CBF5;
-  line-height: 1.4;
-}
-
-.hero-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .6rem;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-  padding: .5rem .85rem;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, .1);
-  border: 1px solid rgba(255, 255, 255, .16);
-  font-size: .82rem;
-  color: #FFFFFF;
-  backdrop-filter: blur(6px);
-  transition: background .25s var(--ease), transform .25s var(--ease);
-}
-
-.chip:hover {
-  background: rgba(255, 255, 255, .18);
-  transform: translateY(-2px);
-}
-
-.chip-k { color: #B8BEF2; font-weight: 500; }
-.chip b { font-weight: 700; }
-.chip .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
-
-/* ------------------------------------------------------------------
-   Tab sebagai segmented bar
-------------------------------------------------------------------- */
-.stTabs [data-baseweb="tab-list"] {
-  gap: .25rem;
-  padding: .35rem;
-  margin-bottom: 1.25rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: var(--shadow-1);
-  overflow-x: auto;
-}
-
-.stTabs [data-baseweb="tab-highlight"],
-.stTabs [data-baseweb="tab-border"] { display: none !important; }
-
-.stTabs button[role="tab"] {
-  flex: 1 1 auto;
-  height: 2.5rem;
-  padding: 0 1rem;
-  border-radius: 11px;
-  color: var(--muted);
-  font-weight: 600;
-  font-size: .9rem;
-  white-space: nowrap;
-  transition: background .2s, color .2s, transform .25s var(--ease);
-}
-
-.stTabs button[role="tab"]:hover {
-  background: var(--primary-soft);
-  color: var(--primary);
-  transform: translateY(-1px);
-}
-
-.stTabs button[role="tab"][aria-selected="true"] {
-  background: var(--primary);
-  color: #FFFFFF;
-  box-shadow: 0 8px 18px -8px rgba(79, 70, 229, .7);
-}
-
-.stTabs button[role="tab"] p { font-size: .9rem; font-weight: 600; }
-
-/* ------------------------------------------------------------------
-   Sidebar
-------------------------------------------------------------------- */
-section[data-testid="stSidebar"] {
-  background: var(--surface-2) !important;
-  border-right: 1px solid var(--line);
-}
-
-section[data-testid="stSidebar"] > div:first-child { padding-top: 0; }
-
-[data-testid="stSidebarContent"] { padding: 1.4rem 1.1rem 1.5rem; }
-
-.side-brand {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-  padding-bottom: 1.1rem;
-  margin-bottom: 1.1rem;
-  border-bottom: 1px solid var(--line);
-}
-
-.side-brand .mark {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: 13px;
-  background: var(--primary-deep);
-}
-
-.side-brand .name { font-weight: 800; font-size: 1.1rem; letter-spacing: -.01em; color: var(--ink); }
-.side-brand .tag { font-size: .78rem; color: var(--muted); margin-top: .1rem; }
-
-.side-label {
-  margin: 1.1rem 0 .55rem;
-  font-size: .8rem;
-  font-weight: 700;
-  color: var(--ink-soft);
-}
-
-.side-note {
-  margin: .6rem 0 0;
-  padding: .7rem .85rem;
-  border-radius: var(--radius-sm);
-  background: var(--primary-soft);
-  color: var(--ink-soft);
-  font-size: .8rem;
-  line-height: 1.5;
-}
-
-/* Radio di sidebar tampil sebagai kartu pilihan */
-section[data-testid="stSidebar"] [role="radiogroup"] { gap: .5rem; }
-
-section[data-testid="stSidebar"] [role="radiogroup"] > label {
-  width: 100%;
-  margin: 0;
-  padding: .65rem .85rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: transform .25s var(--ease), border-color .2s, background .2s, box-shadow .25s var(--ease);
-}
-
-section[data-testid="stSidebar"] [role="radiogroup"] > label:hover {
-  transform: translateX(4px);
-  border-color: var(--primary);
-  box-shadow: var(--shadow-1);
-}
-
-section[data-testid="stSidebar"] [role="radiogroup"] > label:has(input:checked) {
-  background: var(--primary-soft);
-  border-color: var(--primary);
-  box-shadow: inset 4px 0 0 var(--primary);
-}
-
-section[data-testid="stSidebar"] [role="radiogroup"] > label p {
-  font-size: .9rem;
-  line-height: 1.35;
-}
-
-/* ------------------------------------------------------------------
-   Kartu (st.container(key="card_..."))
-------------------------------------------------------------------- */
-div[class*="st-key-card"] {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  padding: 1.35rem 1.5rem 1.5rem;
-  box-shadow: var(--shadow-1);
-  transition: transform .3s var(--ease), box-shadow .3s var(--ease), border-color .3s;
-}
-
-div[class*="st-key-card"]:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-2);
-  border-color: var(--line-strong);
-}
-
-.card-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 1rem;
-}
-
-.card-title {
-  display: flex;
-  align-items: center;
-  gap: .55rem;
-  font-size: 1.05rem;
-  font-weight: 800;
-  letter-spacing: -.01em;
-  color: var(--ink);
-}
-
-.card-title .dot { width: 10px; height: 10px; border-radius: 50%; }
-.card-sub { margin-top: .2rem; font-size: .84rem; color: var(--muted); line-height: 1.45; }
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-  padding: .28rem .65rem;
-  border-radius: 999px;
-  font-size: .76rem;
-  font-weight: 700;
-  white-space: nowrap;
-  background: var(--primary-soft);
-  color: var(--primary);
-}
-
-.badge.good { background: var(--good-soft); color: var(--good); }
-.badge.bad  { background: var(--bad-soft);  color: var(--bad); }
-.badge.warn { background: var(--warn-soft); color: var(--warn); }
-.badge.gray { background: #EEF0F6; color: var(--ink-soft); }
-
-/* ------------------------------------------------------------------
-   Pengantar halaman dan petunjuk baca
-------------------------------------------------------------------- */
-.intro { margin: .2rem 0 1.1rem; max-width: 760px; }
-.intro-title { font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em; color: var(--ink); }
-.intro-text { margin-top: .3rem; font-size: .95rem; line-height: 1.6; color: var(--muted); }
-
-.hint {
-  display: flex;
-  gap: .7rem;
-  align-items: flex-start;
-  margin-top: 1rem;
-  padding: .8rem 1rem;
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  border: 1px dashed var(--line-strong);
-  color: var(--ink-soft);
-  font-size: .86rem;
-  line-height: 1.55;
-}
-
-.hint svg { flex: 0 0 auto; margin-top: .15rem; }
-.hint.good { background: var(--good-soft); border: 1px solid #BFE8D6; color: #065F46; }
-.hint.warn { background: var(--warn-soft); border: 1px solid #F5DCA8; color: #7C4A03; }
-
-/* ------------------------------------------------------------------
-   Tabel input dan bobot
-------------------------------------------------------------------- */
-.th {
-  padding: .1rem 0 .55rem;
-  font-size: .78rem;
-  font-weight: 700;
-  color: var(--ink-soft);
-  text-align: center;
-  line-height: 1.25;
-}
-
-.th small { display: block; font-weight: 500; color: var(--muted); }
-.th.left { text-align: left; }
-
-.alt-name {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  height: 2.5rem;
-  font-weight: 700;
-  font-size: .92rem;
-}
-
-.alt-name .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line-strong); }
-.alt-name.selected .dot { background: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
-
-.weights { display: grid; gap: .95rem; }
-.w-top { display: flex; justify-content: space-between; align-items: baseline; font-size: .9rem; font-weight: 600; }
-.w-top .pct { font-weight: 800; }
-.w-top small { color: var(--muted); font-weight: 500; margin-left: .35rem; }
-.w-bar { height: 9px; margin-top: .4rem; border-radius: 99px; background: #ECEEF7; overflow: hidden; }
-.w-fill { height: 100%; border-radius: 99px; background: var(--primary); transform-origin: left; animation: grow-x .8s var(--ease) both; }
-
-@keyframes grow-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-
-/* ------------------------------------------------------------------
-   Rumus
-------------------------------------------------------------------- */
-.formula {
-  margin-top: .9rem;
-  padding: .85rem 1rem;
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  display: grid;
-  gap: .5rem;
-  font-size: .84rem;
-}
-
-.formula-row { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; flex-wrap: wrap; }
-.formula-row .k { font-weight: 700; }
-.formula-row code, .formula code {
-  font-family: var(--mono);
-  font-size: .82rem;
-  color: var(--ink);
-  background: transparent;
-  padding: 0;
-}
-
-.formula-row.result { padding-top: .5rem; border-top: 1px solid var(--line); }
-.c-bad { color: var(--bad); }
-.c-good { color: var(--good); }
-.c-primary { color: var(--primary); }
-
-/* ------------------------------------------------------------------
-   Langkah proses (urutan sungguhan, jadi diberi nomor)
-------------------------------------------------------------------- */
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; margin: .25rem 0 1.2rem; }
-
-.step {
-  display: flex;
-  gap: .75rem;
-  align-items: flex-start;
-  padding: .85rem 1rem;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--line);
-  transition: transform .25s var(--ease), border-color .2s;
-}
-
-.step:hover { transform: translateY(-2px); border-color: var(--primary); }
-
-.step .n {
-  flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--primary);
-  color: #fff;
-  font-weight: 800;
-  font-size: .85rem;
-}
-
-.step b { display: block; font-size: .9rem; }
-.step span { display: block; margin-top: .15rem; font-size: .8rem; color: var(--muted); line-height: 1.4; }
-
-/* ------------------------------------------------------------------
-   Hasil: pemenang, gauge, dan daftar peringkat
-------------------------------------------------------------------- */
-.winner-label { font-size: .85rem; font-weight: 600; color: var(--muted); }
-.winner-name { margin-top: .15rem; font-size: 2rem; font-weight: 800; letter-spacing: -.025em; line-height: 1.15; }
-.winner-text { margin-top: .5rem; font-size: .92rem; line-height: 1.6; color: var(--ink-soft); }
-
-.gauge-wrap { margin-top: 1.1rem; }
-
-.gauge {
-  position: relative;
-  height: 14px;
-  border-radius: 99px;
-  background: linear-gradient(90deg, var(--bad-soft) 50%, var(--good-soft) 50%);
-}
-
-.gauge::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  background: var(--line-strong);
-}
-
-.gauge-fill {
-  height: 100%;
-  border-radius: 99px;
-  background: var(--mc, var(--primary));
-  opacity: .92;
-  transform-origin: left;
-  animation: grow-x .9s var(--ease) both;
-}
-
-.gauge-scale {
-  display: flex;
-  justify-content: space-between;
-  margin-top: .45rem;
-  font-size: .75rem;
-  color: var(--muted);
-}
-
-.rank-list { display: grid; gap: .6rem; }
-
-.rank-row {
-  display: grid;
-  grid-template-columns: 34px minmax(110px, 1.1fr) 3fr auto;
-  gap: .85rem;
-  align-items: center;
-  padding: .7rem .85rem;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  transition: background .2s, border-color .2s, transform .25s var(--ease);
-}
-
-.rank-row:hover { background: var(--surface-2); border-color: var(--line); transform: translateX(3px); }
-.rank-row.sel { background: var(--primary-soft); border-color: #D5D9FB; }
-
-.rank-no {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: #EEF0F6;
-  color: var(--ink-soft);
-  font-weight: 800;
-  font-size: .85rem;
-}
-
-.rank-no.first { background: var(--good); color: #fff; }
-.rank-name { font-weight: 700; font-size: .95rem; }
-.rank-score { font-weight: 800; font-size: .95rem; min-width: 3.6rem; text-align: right; }
-
-/* Hasil what-if */
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin-top: 1rem; }
-
-.tile {
-  padding: .75rem .85rem;
-  border-radius: var(--radius-md);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  transition: transform .25s var(--ease), box-shadow .25s var(--ease);
-}
-
-.tile:hover { transform: translateY(-3px); box-shadow: var(--shadow-1); }
-.tile .m { display: flex; align-items: center; gap: .4rem; font-size: .76rem; font-weight: 700; color: var(--muted); }
-.tile .m .dot { width: 8px; height: 8px; border-radius: 50%; }
-.tile .v { margin-top: .25rem; font-size: 1.3rem; font-weight: 800; letter-spacing: -.02em; }
-.tile .d { margin-top: .1rem; font-size: .76rem; font-weight: 700; }
-.tile .d.up { color: var(--good); }
-.tile .d.down { color: var(--bad); }
-.tile .d.same { color: var(--muted); }
-
-/* ------------------------------------------------------------------
-   Komponen Streamlit
-------------------------------------------------------------------- */
-.stButton > button,
-[data-testid="stDownloadButton"] > button {
-  width: 100%;
-  border-radius: 12px;
-  font-weight: 700;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-  padding: .55rem 1rem;
+  cursor: pointer !important;
   transition: transform .25s var(--ease), box-shadow .25s var(--ease), background .2s, border-color .2s;
 }
 
-.stButton > button:hover,
-[data-testid="stDownloadButton"] > button:hover {
-  transform: translateY(-2px);
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--primary-soft);
-  box-shadow: var(--shadow-1);
-}
-
-.stButton > button:active,
-[data-testid="stDownloadButton"] > button:active { transform: translateY(0); }
-
-.stButton > button[kind="primary"],
-[data-testid="stDownloadButton"] > button[kind="primary"] {
-  background: var(--primary);
-  color: #fff;
-  border-color: var(--primary);
-}
-
-.stButton > button[kind="primary"]:hover,
-[data-testid="stDownloadButton"] > button[kind="primary"]:hover {
-  background: #4338CA;
-  color: #fff;
-}
-
-[data-testid="stNumberInput"] input,
-[data-baseweb="select"] > div {
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-}
-
-[data-testid="stNumberInput"] [data-baseweb="input"] { border-radius: var(--radius-sm); }
-
-[data-testid="stNumberInput"] [data-baseweb="input"]:focus-within,
-[data-baseweb="select"] > div:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-[data-testid="stExpander"] details {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  transition: box-shadow .25s var(--ease), border-color .2s;
-}
-
-[data-testid="stExpander"] details:hover { border-color: var(--line-strong); box-shadow: var(--shadow-1); }
-[data-testid="stExpander"] summary { padding: .75rem 1rem; font-weight: 700; }
-[data-testid="stExpander"] summary:hover { color: var(--primary); }
-
-[data-testid="stDataFrame"] {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-}
-
-[data-testid="stSlider"] [role="slider"] { box-shadow: 0 0 0 4px var(--primary-soft); }
-
-[data-testid="stPlotlyChart"] { margin-top: -.25rem; }
-
-:focus-visible { outline: 3px solid rgba(79, 70, 229, .45); outline-offset: 2px; }
-
-/* ------------------------------------------------------------------
-   Responsif
-------------------------------------------------------------------- */
-@media (max-width: 900px) {
-  [data-testid="stMainBlockContainer"],
-  section.stMain .block-container,
-  .main .block-container { padding: 1rem 1rem 3rem !important; }
-  .steps, .tiles { grid-template-columns: 1fr; }
-  .rank-row { grid-template-columns: 30px 1fr auto; }
-  .rank-row .gauge-col { grid-column: 1 / -1; order: 5; }
-  .hero { padding: 1.2rem; }
-  .winner-name { font-size: 1.6rem; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation: none !important;
-    transition: none !important;
-  }
-}
-/*
-  style.css - FuzzySpot v3
-  Tema: "Indigo Ink" - kanvas biru-abu lembut, kartu putih, header indigo gelap.
-  Warna tetap per metode: Tsukamoto indigo, Sugeno teal, Mamdani amber.
-  Tanpa emoji. Hanya SVG dan glif tipografi.
-*/
-
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
-:root {
-  --canvas: #F3F4FA;
-  --surface: #FFFFFF;
-  --surface-2: #F8F9FD;
-  --ink: #1B1F3B;
-  --ink-soft: #3B4160;
-  --muted: #667085;
-  --line: #E4E7F2;
-  --line-strong: #C9CEE3;
-
-  --primary: #4F46E5;
-  --primary-soft: #EEF0FF;
-  --primary-deep: #1E1B4B;
-
-  --tsukamoto: #4F46E5;
-  --sugeno: #0D9488;
-  --mamdani: #D97706;
-
-  --good: #059669;
-  --good-soft: #E6F7F0;
-  --bad: #E11D48;
-  --bad-soft: #FFECF0;
-  --warn: #B45309;
-  --warn-soft: #FFF5E0;
-
-  --radius-lg: 20px;
-  --radius-md: 14px;
-  --radius-sm: 10px;
-  --shadow-1: 0 1px 2px rgba(27, 31, 59, .05), 0 10px 28px -16px rgba(27, 31, 59, .18);
-  --shadow-2: 0 2px 4px rgba(27, 31, 59, .06), 0 18px 36px -16px rgba(79, 70, 229, .28);
-  --ease: cubic-bezier(.22, 1, .36, 1);
-
-  --font: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
-}
-
-*, *::before, *::after { box-sizing: border-box; }
-
-html, body, .stApp, [class*="st-emotion-cache"] {
-  font-family: var(--font);
-}
-
-.stApp {
-  background: var(--canvas) !important;
-  color: var(--ink);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ------------------------------------------------------------------
-   Chrome bawaan Streamlit
-------------------------------------------------------------------- */
-[data-testid="stToolbar"],
-[data-testid="stDecoration"],
-[data-testid="stStatusWidget"],
-#MainMenu,
-footer {
-  display: none !important;
-}
-
-header[data-testid="stHeader"] {
-  background: transparent !important;
-  height: 0 !important;
-  min-height: 0 !important;
-  overflow: visible !important;
-  z-index: 999;
-}
-
-/* ------------------------------------------------------------------
-   Area utama: rata tengah dengan transisi halus saat sidebar ditutup
-------------------------------------------------------------------- */
-[data-testid="stMainBlockContainer"],
-section.stMain .block-container,
-.main .block-container {
-  max-width: 1320px !important;
-  margin-left: auto !important;
-  margin-right: auto !important;
-  padding: 1.4rem 2.2rem 4rem !important;
-  transition:
-    max-width .6s var(--ease),
-    padding .6s var(--ease);
-}
-
-/* Sidebar tertutup: konten menyempit dan bergeser ke tengah layar */
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stMainBlockContainer"],
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) section.stMain .block-container,
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .main .block-container {
-  max-width: 1080px !important;
-  padding-top: 3.4rem !important;
-}
-
-/* Satu momen animasi: header dan tab "mendarat" di tengah saat sidebar ditutup */
-@keyframes settle-center {
-  0%   { opacity: .55; transform: translateX(-56px) scale(.985); }
-  60%  { opacity: 1; }
-  100% { opacity: 1; transform: translateX(0) scale(1); }
-}
-
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .hero,
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .stTabs {
-  animation: settle-center .75s var(--ease) both;
-}
-
-.stApp:has(section[data-testid="stSidebar"][aria-expanded="false"]) .stTabs {
-  animation-delay: .08s;
-}
-
-/* Tombol buka sidebar: pil melayang yang muncul dengan efek pop */
-@keyframes pop-in {
-  0%   { opacity: 0; transform: scale(.6) translateX(-12px); }
-  100% { opacity: 1; transform: scale(1) translateX(0); }
-}
-
-[data-testid="stExpandSidebarButton"],
-[data-testid="stSidebarCollapsedControl"],
-[data-testid="collapsedControl"] {
-  position: fixed !important;
-  top: 1rem !important;
-  left: 1rem !important;
-  z-index: 1000 !important;
-  animation: pop-in .5s var(--ease) both;
-}
-
-[data-testid="stExpandSidebarButton"] button,
-[data-testid="stSidebarCollapsedControl"] button,
-[data-testid="collapsedControl"] button,
-button[aria-label="Expand sidebar"] {
-  background: var(--surface) !important;
+button[data-testid="stExpandSidebarButton"] span,
+button[aria-label="Expand sidebar"] span {
   color: var(--primary) !important;
-  border: 1px solid var(--line) !important;
-  border-radius: 14px !important;
-  box-shadow: var(--shadow-1) !important;
-  transition: transform .25s var(--ease), box-shadow .25s var(--ease), background .2s;
 }
 
+button[data-testid="stExpandSidebarButton"]:hover,
 [data-testid="stExpandSidebarButton"] button:hover,
 [data-testid="stSidebarCollapsedControl"] button:hover,
 [data-testid="collapsedControl"] button:hover,
 button[aria-label="Expand sidebar"]:hover {
   background: var(--primary-soft) !important;
-  transform: translateX(4px);
+  border-color: var(--primary) !important;
+  transform: translateX(3px);
   box-shadow: var(--shadow-2) !important;
+}
+
+/* Tombol tutup sidebar agar selalu terlihat jelas (tidak perlu hover dulu) */
+[data-testid="stSidebarCollapseButton"] {
+  opacity: 1 !important;
+  visibility: visible !important;
+  display: flex !important;
+}
+
+[data-testid="stSidebarCollapseButton"] button {
+  background: var(--surface) !important;
+  color: var(--ink-soft) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 10px !important;
+  transition: background .2s, color .2s, border-color .2s;
+}
+
+[data-testid="stSidebarCollapseButton"] button:hover {
+  background: var(--primary-soft) !important;
+  color: var(--primary) !important;
+  border-color: var(--primary) !important;
 }
 
 /* ------------------------------------------------------------------
