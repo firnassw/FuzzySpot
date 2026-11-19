@@ -1,1063 +1,946 @@
 """
-app.py - Aplikasi Fuzzy Tempat Nongkrong Dashboard
-Acuan Desain UI/UX: Google Stitch MCP (Project ID: 1263705091262288771, Screen: ee8aa9b5f2cb482daa32657c94e918fc)
-Gaya: Apple iPadOS Split-View Tablet Frame
-Metode: Tsukamoto (Utama), Sugeno Orde-0, Mamdani Centroid
-Aturan Ketat: TANPA EMOJI (Hanya SVG, Unicode Glyphs, dan CSS bersih).
+app.py - FuzzySpot: SPK Pemilihan Tempat Nongkrong (Tsukamoto, Sugeno, Mamdani)
+
+UI v3 "Indigo Ink":
+  - Header (hero) rapi dengan ringkasan langsung: metode aktif, tempat terbaik, ukuran data.
+  - Sidebar berisi pilihan metode dan tempat (kartu yang bisa diklik).
+  - Saat sidebar ditutup, area utama bergeser ke tengah dengan animasi (lihat style.css).
+  - Tanpa emoji. Hanya SVG dan glif tipografi.
 """
 
-import streamlit as st
-import pandas as pd
-import numpy as np
-import plotly.express as px
-import plotly.graph_objects as go
+import inspect
 from pathlib import Path
 
-# Import modul backend perhitungan fuzzy murni
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
 from membership import (
     mu_rendah,
     mu_tinggi,
     mu_output_tidak_layak,
-    mu_output_layak
+    mu_output_layak,
 )
-from rules import CRITERIA_NAMES, DEFAULT_WEIGHTS, generate_rules, evaluate_rules
+from rules import CRITERIA_NAMES, DEFAULT_WEIGHTS
 from tsukamoto import calculate_tsukamoto
 from sugeno import calculate_sugeno
 from mamdani import calculate_mamdani
 from compare import evaluate_all, DEFAULT_DATASET, calculate_sensitivity
 
-# 1. Konfigurasi Halaman Streamlit (TANPA EMOJI)
+# ---------------------------------------------------------------------------
+# Konfigurasi halaman
+# ---------------------------------------------------------------------------
+BASE_DIR = Path(__file__).parent
+_icon = BASE_DIR / "assets" / "logo" / "web" / "favicon-32.png"
+
 st.set_page_config(
-    page_title="Fuzzy Tempat Nongkrong - Data & Bobot",
-    page_icon="assets/logo/web/favicon-32.png",
+    page_title="FuzzySpot - Pilih Tempat Nongkrong",
+    page_icon=str(_icon) if _icon.exists() else None,
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-# 2. Injeksi Custom CSS (style.css)
-css_file = Path(__file__).parent / "style.css"
-if css_file.exists():
-    with open(css_file, "r", encoding="utf-8") as f:
-        st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+_css = BASE_DIR / "style.css"
+if _css.exists():
+    st.markdown(f"<style>{_css.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
-# 3. Inisialisasi Session State
-if "dataset" not in st.session_state:
-    st.session_state.dataset = {k: list(v) for k, v in DEFAULT_DATASET.items()}
+# Streamlit versi baru memakai width="stretch", versi lama use_container_width=True
+STRETCH = (
+    {"width": "stretch"}
+    if "width" in inspect.signature(st.button).parameters
+    else {"use_container_width": True}
+)
 
-if "weights" not in st.session_state:
-    st.session_state.weights = list(DEFAULT_WEIGHTS)
-
-if "selected_alt" not in st.session_state:
-    st.session_state.selected_alt = "Kalis Donut"
-
-if "selected_method" not in st.session_state:
-    st.session_state.selected_method = "Tsukamoto"
-
-if "tablet_mode" not in st.session_state:
-    st.session_state.tablet_mode = True
-
-if "param_a" not in st.session_state:
-    st.session_state.param_a = 1.0
-
-if "param_b" not in st.session_state:
-    st.session_state.param_b = 5.0
-
-if "param_mid" not in st.session_state:
-    st.session_state.param_mid = 50.0
-
-if "selected_crit_idx" not in st.session_state:
-    st.session_state.selected_crit_idx = 0
-
-# Helper dinamis untuk 2 kriteria dengan nilai tertinggi
+# ---------------------------------------------------------------------------
+# Konstanta tampilan
+# ---------------------------------------------------------------------------
+FONT = "Plus Jakarta Sans, system-ui, sans-serif"
 CRITERIA_SHORT = ["Harga", "Fasilitas", "Jarak", "Kenyamanan", "Jam Buka"]
+CRITERIA_LONG = ["Harga (C1)", "Fasilitas (C2)", "Jarak (C3)", "Kenyamanan (C4)", "Jam Operasional (C5)"]
+ALT_NAMES = list(DEFAULT_DATASET.keys())
+N_CRIT = len(CRITERIA_SHORT)
 
-def get_top_criteria_text(scores):
-    """Menghitung 2 kriteria dengan nilai tertinggi secara dinamis."""
-    pairs = list(zip(CRITERIA_SHORT, scores))
-    sorted_pairs = sorted(pairs, key=lambda x: x[1], reverse=True)
-    top2 = sorted_pairs[:2]
-    return f"{top2[0][0]}: {top2[0][1]:.1f} | {top2[1][0]}: {top2[1][1]:.1f}"
+METHODS = {
+    "Tsukamoto": {
+        "label": "Tsukamoto",
+        "radio": "Tsukamoto  :gray[metode utama]",
+        "color": "#4F46E5",
+        "desc": "Tiap aturan menghasilkan satu angka. Angka-angka itu dirata-rata sesuai kekuatan aturannya.",
+    },
+    "Sugeno": {
+        "label": "Sugeno Orde-0",
+        "radio": "Sugeno Orde-0",
+        "color": "#0D9488",
+        "desc": "Aturan Layak selalu bernilai 75 dan Tidak Layak 25, lalu dirata-rata sesuai kekuatan aturan.",
+    },
+    "Mamdani": {
+        "label": "Mamdani Centroid",
+        "radio": "Mamdani Centroid",
+        "color": "#D97706",
+        "desc": "Semua aturan digabung menjadi satu bidang, lalu dicari titik beratnya.",
+    },
+}
 
-# Evaluasi seluruh data saat ini
-current_df = evaluate_all(
-    st.session_state.dataset,
-    st.session_state.weights,
-    a=st.session_state.param_a,
-    b=st.session_state.param_b
+COL_RENDAH = "#F43F5E"
+COL_TINGGI = "#4F46E5"
+COL_LAYAK = "#059669"
+
+
+# ---------------------------------------------------------------------------
+# Helper
+# ---------------------------------------------------------------------------
+def md(html: str) -> None:
+    """Render HTML tanpa baris kosong dan indentasi, supaya tidak dibaca sebagai blok kode."""
+    clean = "\n".join(line.strip() for line in html.strip().splitlines() if line.strip())
+    st.markdown(clean, unsafe_allow_html=True)
+
+
+def num(x: float, n: int = 2) -> str:
+    """Angka dengan koma desimal (format Indonesia)."""
+    return f"{x:.{n}f}".replace(".", ",")
+
+
+def rank_label(rank: int) -> str:
+    return f"#{int(rank)}"
+
+
+ICON_INFO = (
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+    'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+    '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/>'
+    '<line x1="12" y1="8" x2="12.01" y2="8"/></svg>'
 )
 
 
-# =============================================================================
-# SIDEBAR KIRI (Warm Peach #FFF1EB, Border #F3D5C5)
-# =============================================================================
+def logo_mark(size: int = 28, a: str = "#FB7185", b: str = "#A5B4FC") -> str:
+    """Dua fungsi keanggotaan yang bersilangan; titik temunya adalah 'spot' keputusan."""
+    return (
+        f'<svg width="{size}" height="{size}" viewBox="0 0 32 32" fill="none" '
+        f'stroke-linecap="round" stroke-linejoin="round">'
+        f'<path d="M5 7 L27 25" stroke="{a}" stroke-width="3"/>'
+        f'<path d="M5 25 L27 7" stroke="{b}" stroke-width="3"/>'
+        f'<circle cx="16" cy="16" r="3.6" fill="#FFFFFF"/></svg>'
+    )
+
+
+def intro(title: str, text: str) -> None:
+    md(f"""
+    <div class="intro">
+      <div class="intro-title">{title}</div>
+      <div class="intro-text">{text}</div>
+    </div>
+    """)
+
+
+def hint(text: str, kind: str = "") -> None:
+    md(f'<div class="hint {kind}">{ICON_INFO}<div>{text}</div></div>')
+
+
+def card_head(title: str, sub: str = "", badge: str = "", dot: str = "") -> None:
+    dot_html = f'<span class="dot" style="background:{dot}"></span>' if dot else ""
+    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
+    md(f"""
+    <div class="card-head">
+      <div>
+        <div class="card-title">{dot_html}<span>{title}</span></div>
+        {sub_html}
+      </div>
+      {badge}
+    </div>
+    """)
+
+
+def style_fig(fig: go.Figure, height: int = 320) -> go.Figure:
+    fig.update_layout(
+        height=height,
+        margin=dict(l=48, r=16, t=12, b=56),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(family=FONT, size=12, color="#667085"),
+        legend=dict(orientation="h", yanchor="top", y=-0.22, xanchor="center", x=0.5),
+        hoverlabel=dict(font=dict(family=FONT)),
+    )
+    fig.update_xaxes(gridcolor="#EEF0F7", zeroline=False, linecolor="#E4E7F2")
+    fig.update_yaxes(gridcolor="#EEF0F7", zeroline=False, linecolor="#E4E7F2")
+    return fig
+
+
+def show_chart(fig: go.Figure) -> None:
+    st.plotly_chart(fig, config={"displayModeBar": False}, **STRETCH)
+
+
+def run_method(method: str, scores, weights, a, b) -> dict:
+    fn = {"Tsukamoto": calculate_tsukamoto, "Sugeno": calculate_sugeno, "Mamdani": calculate_mamdani}[method]
+    return fn(scores, weights=weights, a=a, b=b)
+
+
+def winners_of(df: pd.DataFrame, key: str) -> list:
+    return df.loc[df[f"Rank_{key}"] == 1, "Alternatif"].tolist()
+
+
+def gauge_html(score: float, color: str) -> str:
+    pct = max(0.0, min(100.0, score))
+    return f"""
+    <div class="gauge" style="--mc:{color}">
+      <div class="gauge-fill" style="width:{pct:.2f}%"></div>
+    </div>
+    """
+
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
+ss = st.session_state
+ss.setdefault("selected_method", "Tsukamoto")
+ss.setdefault("selected_alt", "Kalis Donut")
+ss.setdefault("param_a", 1.0)
+ss.setdefault("param_b", 5.0)
+ss.setdefault("crit_idx", 0)
+for _n, _vals in DEFAULT_DATASET.items():
+    for _j, _v in enumerate(_vals):
+        ss.setdefault(f"cell_{_n}_{_j}", float(_v))
+
+
+def load_sample() -> None:
+    for n, vals in DEFAULT_DATASET.items():
+        for j, v in enumerate(vals):
+            ss[f"cell_{n}_{j}"] = float(v)
+
+
+def reset_all() -> None:
+    load_sample()
+    ss["param_a"] = 1.0
+    ss["param_b"] = 5.0
+    ss["selected_method"] = "Tsukamoto"
+    ss["selected_alt"] = "Kalis Donut"
+    ss["crit_idx"] = 0
+
+
+def reset_ab() -> None:
+    ss["param_a"] = 1.0
+    ss["param_b"] = 5.0
+
+
+def reset_whatif() -> None:
+    for k in [k for k in ss.keys() if str(k).startswith("wi_")]:
+        del ss[k]
+
+
+# Nilai terbaru dibaca dari key widget, jadi hasil tidak tertinggal satu langkah
+dataset = {n: [float(ss[f"cell_{n}_{j}"]) for j in range(N_CRIT)] for n in ALT_NAMES}
+weights = list(DEFAULT_WEIGHTS)
+a_par = float(ss["param_a"])
+b_par = float(ss["param_b"])
+method = ss["selected_method"]
+sel_alt = ss["selected_alt"]
+mcolor = METHODS[method]["color"]
+
+df = evaluate_all(dataset, weights, a=a_par, b=b_par)
+rank_col = f"Rank_{method}"
+df_sorted = df.sort_values([rank_col, "Alternatif"]).reset_index(drop=True)
+score_of = dict(zip(df["Alternatif"], df[method]))
+rank_of = dict(zip(df["Alternatif"], df[rank_col]))
+best_names = winners_of(df, method)
+best_score = float(df.loc[df["Alternatif"] == best_names[0], method].iloc[0])
+
+
+# ---------------------------------------------------------------------------
+# Sidebar
+# ---------------------------------------------------------------------------
 with st.sidebar:
-    # A. Brand Header (Icon Cup SVG + Brand Title)
-    st.markdown("""
-    <div class="brand-header-box">
-        <div class="brand-icon-square">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 8h1a4 4 0 0 1 0 8h-1"></path>
-                <path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path>
-                <line x1="6" y1="1" x2="6" y2="4"></line>
-                <line x1="10" y1="1" x2="10" y2="4"></line>
-                <line x1="14" y1="1" x2="14" y2="4"></line>
-            </svg>
-        </div>
-        <div class="brand-title-wrap">
-            <h2>Fuzzy Tempat Nongkrong</h2>
-            <p>SPK Fuzzy Inference</p>
-        </div>
+    md(f"""
+    <div class="side-brand">
+      <div class="mark">{logo_mark(26)}</div>
+      <div>
+        <div class="name">FuzzySpot</div>
+        <div class="tag">Pilih tempat nongkrong</div>
+      </div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
-    # B. Search Input
-    search_query = st.text_input(
-        "Cari",
-        placeholder="Cari tempat nongkrong...",
+    md('<div class="side-label">Metode hitung</div>')
+    st.radio(
+        "Metode hitung",
+        options=list(METHODS.keys()),
+        format_func=lambda m: METHODS[m]["radio"],
+        key="selected_method",
         label_visibility="collapsed",
-        key="stitch_search_loc"
     )
+    md(f'<div class="side-note">{METHODS[method]["desc"]}</div>')
 
-    # C. Pilih Metode Inferensi
-    st.markdown("""
-    <div class="section-label-row">
-        <span>PILIH METODE INFERENSI</span>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8C7E77" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
-            <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line>
-        </svg>
-    </div>
-    """, unsafe_allow_html=True)
-
-    method_options = ["Tsukamoto", "Sugeno", "Mamdani"]
-    method_display_names = {
-        "Tsukamoto": "Tsukamoto",
-        "Sugeno": "Sugeno Orde-0",
-        "Mamdani": "Mamdani Centroid"
-    }
-
-    sel_idx = method_options.index(st.session_state.selected_method)
-    chosen_method = st.radio(
-        "Pilih Metode",
-        options=method_options,
-        index=sel_idx,
-        format_func=lambda x: method_display_names[x],
-        label_visibility="collapsed"
+    md('<div class="side-label">Tempat nongkrong</div>')
+    st.radio(
+        "Tempat nongkrong",
+        options=df_sorted["Alternatif"].tolist(),
+        format_func=lambda n: f"**{n}**  :gray[{rank_label(rank_of[n])}  {num(score_of[n])}]",
+        key="selected_alt",
+        label_visibility="collapsed",
     )
-    if chosen_method != st.session_state.selected_method:
-        st.session_state.selected_method = chosen_method
-        st.rerun()
+    md('<div class="side-note">Urut dari peringkat terbaik. Tempat yang dipilih dipakai di tab Kurva, Proses, dan What-If.</div>')
 
-    # D. Daftar Alternatif (4 Lokasi)
-    st.markdown("""
-    <div class="section-label-row">
-        <span>DAFTAR ALTERNATIF</span>
-        <span style="font-size: 0.75rem; text-transform: none; color: #8C7E77;">4 Lokasi</span>
+    md('<div class="side-label">Pengaturan</div>')
+    st.button("Kembalikan ke data awal", on_click=reset_all, key="btn_reset_all")
+
+
+# ---------------------------------------------------------------------------
+# Header
+# ---------------------------------------------------------------------------
+tie_note = " (seri)" if len(best_names) > 1 else ""
+best_text = " & ".join(best_names)
+
+md(f"""
+<div class="hero">
+  <svg class="hero-art" viewBox="0 0 900 140" preserveAspectRatio="xMaxYMid slice" fill="none" aria-hidden="true">
+    <path d="M520 128 L880 12" stroke="#FB7185" stroke-opacity=".35" stroke-width="3" stroke-linecap="round"/>
+    <path d="M520 12 L880 128" stroke="#A5B4FC" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="700" cy="70" r="7" fill="#FFFFFF" fill-opacity=".55"/>
+    <circle cx="700" cy="70" r="20" stroke="#FFFFFF" stroke-opacity=".18" stroke-width="2"/>
+  </svg>
+  <div class="hero-left">
+    <div class="logo-mark">{logo_mark(30)}</div>
+    <div>
+      <div class="hero-title">FuzzySpot</div>
+      <div class="hero-sub">Bandingkan tempat nongkrong untuk mengerjakan tugas, dihitung dengan logika fuzzy.</div>
     </div>
-    """, unsafe_allow_html=True)
-
-    rank_col = f"Rank_{st.session_state.selected_method}"
-    score_col = st.session_state.selected_method
-    sorted_df = current_df.sort_values(by=rank_col)
-
-    # Ikon-ikon toko/cafe minimalis untuk tiap alternatif sesuai Stitch
-    alt_icons = {
-        "Kalis Donut": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C6A5A" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>',
-        "Torte": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C6A5A" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>',
-        "Anindita": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C6A5A" stroke-width="2"><path d="M17 8h1a4 4 0 1 1 0 8h-1"></path><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"></path><line x1="6" y1="2" x2="6" y2="4"></line><line x1="10" y1="2" x2="10" y2="4"></line><line x1="14" y1="2" x2="14" y2="4"></line></svg>',
-        "Cosan": '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8C6A5A" stroke-width="2"><path d="M18 8h1a4 4 0 0 1 0 8h-1"></path><path d="M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V8z"></path><line x1="6" y1="1" x2="6" y2="4"></line><line x1="10" y1="1" x2="10" y2="4"></line><line x1="14" y1="1" x2="14" y2="4"></line></svg>'
-    }
-
-    for _, row in sorted_df.iterrows():
-        name = row["Alternatif"]
-        rank = row[rank_col]
-        scores_arr = st.session_state.dataset[name]
-
-        if search_query and search_query.lower() not in name.lower():
-            continue
-
-        # Hitung 2 kriteria tertinggi secara dinamis
-        dynamic_top2 = get_top_criteria_text(scores_arr)
-
-        rank_tag_cls = "rank-1" if rank == 1 else "rank-other"
-        icon_svg = alt_icons.get(name, alt_icons["Cosan"])
-
-        card_html = f"""
-        <div class="alt-card-stitch">
-            <div class="alt-card-header">
-                <div class="alt-card-title-left">
-                    <div class="alt-icon-box">{icon_svg}</div>
-                    <span>{name}</span>
-                </div>
-                <span class="alt-rank-tag {rank_tag_cls}">#{rank}</span>
-            </div>
-            <div class="alt-card-subtext">{dynamic_top2}</div>
-        </div>
-        """
-        st.markdown(card_html, unsafe_allow_html=True)
-
-    # E. Sidebar Footer
-    st.markdown('<div class="sidebar-footer-container">', unsafe_allow_html=True)
-    st.toggle("Mode Presentasi Tablet", value=st.session_state.tablet_mode, key="tablet_mode_toggle")
-
-    if st.button("↺ Reset Parameter", use_container_width=True):
-        st.session_state.dataset = {k: list(v) for k, v in DEFAULT_DATASET.items()}
-        st.session_state.weights = list(DEFAULT_WEIGHTS)
-        st.session_state.selected_alt = "Kalis Donut"
-        st.session_state.selected_method = "Tsukamoto"
-        st.session_state.param_a = 1.0
-        st.session_state.param_b = 5.0
-        st.session_state.param_mid = 50.0
-        st.session_state.selected_crit_idx = 0
-        st.rerun()
-    st.markdown('</div>', unsafe_allow_html=True)
-
-
-# =============================================================================
-# MAIN WORKSPACE KANAN (#FFFFFF / #FAF8F6)
-# =============================================================================
-
-# A. Top Navigation Bar (Pill Tabs + Top Action Icons Floating di Kanan)
-st.markdown("""
-<div class="top-nav-actions-bar">
-    <div class="top-action-btn circle">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-    </div>
-    <div class="top-action-btn">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18l6-6-6-6"></path></svg>
-        <span>Export</span>
-    </div>
-    <div class="top-action-btn">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>
-        <span>Share</span>
-    </div>
-    <div class="top-user-avatar">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-    </div>
+  </div>
+  <div class="hero-chips">
+    <div class="chip"><span class="dot" style="background:{mcolor}"></span><span class="chip-k">Metode</span><b>{METHODS[method]["label"]}</b></div>
+    <div class="chip"><span class="chip-k">Terbaik</span><b>{best_text}{tie_note}</b><span>{num(best_score)}</span></div>
+    <div class="chip"><span class="chip-k">Data</span><b>{len(ALT_NAMES)} tempat, {N_CRIT} kriteria</b></div>
+  </div>
 </div>
-""", unsafe_allow_html=True)
+""")
 
-main_tabs = st.tabs([
-    "Data & Bobot",
-    "Kurva Fuzzy",
-    "Proses Hitung",
-    "Hasil & What-If",
-    "Perbandingan",
-    "Analisis & Validasi"
-])
+tabs = st.tabs(["Data & Bobot", "Kurva Fuzzy", "Proses Hitung", "Hasil & What-If", "Perbandingan", "Analisis & Validasi"])
 
 
-# -----------------------------------------------------------------------------
-# TAB 1: DATA ALTERNATIF & BOBOT KRITERIA (PIXEL-PERFECT GOOGLE STITCH)
-# -----------------------------------------------------------------------------
-with main_tabs[0]:
-    # 1. Header Konten Sesuai Desain Stitch
-    st.markdown("""
-    <div class="main-header-row">
-        <div class="header-badges-row">
-            <span class="badge-tag-input-basis">TAB 1: INPUT BASIS</span>
-            <span class="badge-tag-dataset-v">Dataset v1.0</span>
-        </div>
-        <div class="header-title-bar">
-            <h1 class="main-content-title">Data Alternatif & Bobot Kriteria</h1>
-            <div class="badge-summary-pill">
-                <span class="indicator-dot-green"></span>
-                <span>Dataset: 4 Alternatif • 5 Kriteria</span>
-            </div>
-        </div>
-        <p class="main-content-subtitle">
-            Kelola parameter input kriteria dan dataset tempat nongkrong untuk inferensi fuzzy.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 2. Grid 2 Kolom (Data Alternatif di Kiri, Bobot Kriteria di Kanan)
-    col_matrix, col_weights = st.columns([1.35, 1.0], gap="large")
-
-    # --- KOLOM KIRI: Card Data Alternatif ---
-    with col_matrix:
-        with st.container(border=True):
-            st.markdown("""
-            <div class="stitch-panel-header">
-                <div style="display: flex; align-items: center; gap: 0.65rem;">
-                    <div class="header-icon-box blue-icon">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                            <line x1="3" y1="9" x2="21" y2="9"></line>
-                            <line x1="3" y1="15" x2="21" y2="15"></line>
-                            <line x1="9" y1="3" x2="9" y2="21"></line>
-                        </svg>
-                    </div>
-                    <div>
-                        <h3 class="panel-title-text">Data Alternatif</h3>
-                        <p class="panel-subtitle-text">Matriks keputusan input fuzzy universe</p>
-                    </div>
-                </div>
-                <span class="badge-tag-gray">Matriks Keputusan (X)</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # Header Kolom Matriks Sesuai Kolom Grid
-            col_hdr = st.columns([1.35, 1.0, 1.0, 1.0, 1.0, 1.0])
-            with col_hdr[0]:
-                st.markdown('<div class="matrix-th-left">ALTERNATIF</div>', unsafe_allow_html=True)
-            with col_hdr[1]:
-                st.markdown('<div class="matrix-th">C1<small>HARGA</small></div>', unsafe_allow_html=True)
-            with col_hdr[2]:
-                st.markdown('<div class="matrix-th">C2<small>FASILITAS</small></div>', unsafe_allow_html=True)
-            with col_hdr[3]:
-                st.markdown('<div class="matrix-th">C3<small>JARAK</small></div>', unsafe_allow_html=True)
-            with col_hdr[4]:
-                st.markdown('<div class="matrix-th">C4<small>NYAMAN</small></div>', unsafe_allow_html=True)
-            with col_hdr[5]:
-                st.markdown('<div class="matrix-th">C5<small>JAM BUKA</small></div>', unsafe_allow_html=True)
-
-            # Baris Tabel Matriks dengan Input Box Membulat
-            alt_dot_colors = {
-                "Anindita": "#10B981",
-                "Cosan": "#3B28CC",
-                "Kalis Donut": "#10B981",
-                "Torte": "#D97706"
-            }
-
-            for alt_name in ["Anindita", "Cosan", "Kalis Donut", "Torte"]:
-                dot_c = alt_dot_colors[alt_name]
-                scores = st.session_state.dataset[alt_name]
-
-                row_cols = st.columns([1.35, 1.0, 1.0, 1.0, 1.0, 1.0])
-                with row_cols[0]:
-                    st.markdown(f"""
-                    <div style="padding-top: 0.55rem; font-weight: 700; font-size: 0.88rem; display: flex; align-items: center; gap: 0.45rem;">
-                        <span style="color: {dot_c}; font-size: 0.75rem;">●</span>
-                        <span>{alt_name}</span>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-                new_scores = []
-                for j in range(5):
-                    with row_cols[j + 1]:
-                        val = st.number_input(
-                            f"{alt_name}_{j}",
-                            min_value=1.0,
-                            max_value=5.0,
-                            value=float(scores[j]),
-                            step=0.5,
-                            format="%g",
-                            label_visibility="collapsed",
-                            key=f"cell_{alt_name}_{j}"
-                        )
-                        new_scores.append(val)
-
-                st.session_state.dataset[alt_name] = new_scores
-
-            # Banner Informasi Benefit
-            st.markdown("""
-            <div class="stitch-info-banner">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-                <span>Skor 1-5, 5 = terbaik (semua kriteria bernilai benefit)</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # Tombol Aksi
-            btn_c1, btn_c2 = st.columns([1.1, 1.0], gap="medium")
-            with btn_c1:
-                if st.button("↺ Muat Data Contoh", use_container_width=True):
-                    st.session_state.dataset = {k: list(v) for k, v in DEFAULT_DATASET.items()}
-                    st.rerun()
-
-            with btn_c2:
-                if st.button("Hitung ▷", type="primary", use_container_width=True):
-                    st.toast("Perhitungan selesai! Hasil inferensi dan ranking telah diperbarui.", icon=None)
-
-    # --- KOLOM KANAN: Card Bobot Kriteria ---
-    with col_weights:
-        with st.container(border=True):
-            st.markdown("""
-            <div class="stitch-panel-header">
-                <div style="display: flex; align-items: center; gap: 0.65rem;">
-                    <div class="header-icon-box green-icon">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                            <line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line>
-                            <line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line>
-                            <line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line>
-                            <line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line>
-                        </svg>
-                    </div>
-                    <div>
-                        <h3 class="panel-title-text">Bobot Kriteria</h3>
-                        <p class="panel-subtitle-text">Konfigurasi pembobotan fuzzy</p>
-                    </div>
-                </div>
-                <span class="badge-tag-green">Total: 100%</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # 5 Kriteria dengan Progress Bar dan Bobot SAW Sesuai Gambar
-            criteria_list_ui = [
-                ("Harga (C1)", "w1", 0.25, 25, "#3B28CC", "#3B28CC"),
-                ("Fasilitas (C2)", "w2", 0.30, 30, "#10B981", "#10B981"),
-                ("Jarak (C3)", "w3", 0.15, 15, "#B45309", "#B45309"),
-                ("Kenyamanan (C4)", "w4", 0.18, 18, "#3B28CC", "#3B28CC"),
-                ("Jam Operasional (C5)", "w5", 0.12, 12, "#DC2626", "#DC2626")
-            ]
-
-            for label, w_code, w_val, pct, dot_col, bar_col in criteria_list_ui:
-                st.markdown(f"""
-                <div class="stitch-weight-item">
-                    <div class="stitch-weight-top">
-                        <div class="weight-name-wrap">
-                            <span style="color: {dot_col}; font-size: 0.75rem;">●</span>
-                            <span>{label}</span>
-                        </div>
-                        <div class="weight-val-text">
-                            <span>{pct}%</span>
-                            <span class="weight-sub-val">({w_code} = {w_val:.2f})</span>
-                        </div>
-                    </div>
-                    <div class="stitch-weight-bar">
-                        <div class="stitch-weight-fill" style="width: {pct}%; background-color: {bar_col};"></div>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-            # Kotak Ringkasan Pembobotan di Bawah
-            st.markdown("""
-            <div class="stitch-summary-card">
-                <div class="summary-card-row">
-                    <span>Metode Pembobotan</span>
-                    <b>Normalisasi Relatif</b>
-                </div>
-                <div class="summary-card-row">
-                    <span style="display: flex; align-items: center; gap: 0.35rem;">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                        <span>Σ Bobot Normal</span>
-                    </span>
-                    <span style="color: #10B981; font-weight: 700;">1,00 (100%)</span>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-    # 3. Bottom Status Bar
-    active_m_label = "Tsukamoto (Monoton)" if st.session_state.selected_method == "Tsukamoto" else (
-        "Sugeno Orde-0" if st.session_state.selected_method == "Sugeno" else "Mamdani Centroid"
+# ---------------------------------------------------------------------------
+# TAB 1 - Data & Bobot
+# ---------------------------------------------------------------------------
+with tabs[0]:
+    intro(
+        "Data tempat dan bobot kriteria",
+        "Beri skor 1 sampai 5 untuk setiap tempat. Skor 5 selalu berarti paling baik, termasuk untuk harga "
+        "(5 = paling murah) dan jarak (5 = paling dekat). Hasil dihitung ulang otomatis setiap kali angka berubah.",
     )
 
-    st.markdown(f"""
-    <div class="stitch-bottom-bar">
-        <div class="bottom-bar-left">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6B7280" stroke-width="2.2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-            <span>Model inferensi aktif: <b>{active_m_label}</b></span>
-        </div>
-        <div class="bottom-bar-right">
-            Data siap diproses. Klik tombol "Hitung" atau beralih ke tab "Kurva Fuzzy".
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    col_data, col_w = st.columns([1.55, 1.0], gap="large")
 
-
-# -----------------------------------------------------------------------------
-# TAB 2: KURVA FUZZY (PIXEL-PERFECT GOOGLE STITCH REVISI)
-# -----------------------------------------------------------------------------
-with main_tabs[1]:
-    crit_options = [
-        "C1: Harga",
-        "C2: Fasilitas",
-        "C3: Jarak",
-        "C4: Kenyamanan",
-        "C5: Jam Operasional"
-    ]
-    crit_names_map = ["Harga (C1)", "Fasilitas (C2)", "Jarak (C3)", "Kenyamanan (C4)", "Jam Operasional (C5)"]
-
-    # 1. Header Tab 2 & Dropdown Pemilih Kriteria
-    col_t2_hdr, col_t2_crit = st.columns([1.8, 1.0], vertical_alignment="bottom")
-    with col_t2_hdr:
-        st.markdown("""
-        <div class="main-header-row" style="margin-bottom: 0.75rem !important;">
-            <div class="header-badges-row">
-                <span class="badge-tag-input-basis">TAB 2: FUNGSI KEANGGOTAAN</span>
-                <span class="badge-tag-dataset-v">Domain Model</span>
-            </div>
-            <h1 class="main-content-title">Kurva Fuzzy</h1>
-            <p class="main-content-subtitle">
-                Fungsi keanggotaan input dan output
-            </p>
-        </div>
-        """, unsafe_allow_html=True)
-
-    with col_t2_crit:
-        sel_crit = st.selectbox(
-            "Kriteria Input",
-            options=crit_options,
-            index=st.session_state.selected_crit_idx,
-            key="select_crit_tab2"
-        )
-        st.session_state.selected_crit_idx = crit_options.index(sel_crit)
-
-    # 2. Grid 2 Kolom Kurva (Seimbang 50% : 50%)
-    col_card_in, col_card_out = st.columns(2, gap="large")
-
-    a = float(st.session_state.param_a)
-    b = float(st.session_state.param_b)
-    diff = b - a if b != a else 1.0
-    x_potong = (a + b) / 2.0
-    active_crit_name = crit_names_map[st.session_state.selected_crit_idx]
-
-    # --- CARD KIRI: FUNGSI KEANGGOTAAN INPUT ---
-    with col_card_in:
-        with st.container(border=True):
-            st.markdown(f"""
-            <div class="stitch-panel-header">
-                <div class="panel-title-group">
-                    <h3 class="panel-title-text"><span class="indicator-dot-blue"></span><span>Fungsi Keanggotaan Input</span></h3>
-                    <p class="panel-subtitle-text">{active_crit_name}</p>
-                </div>
-                <span class="badge-tag-mono">a = {a:.1f}; b = {b:.1f}</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-            # Domain x untuk plot
-            x_pad = 0.2
-            x_plot_min = max(0.0, a - x_pad)
-            x_plot_max = b + x_pad
-            x_vals = np.linspace(x_plot_min, x_plot_max, 250)
-            y_r = [mu_rendah(x, a, b) for x in x_vals]
-            y_t = [mu_tinggi(x, a, b) for x in x_vals]
-
-            fig_in = go.Figure()
-
-            # Garis merah: μ Rendah (Turun)
-            fig_in.add_trace(go.Scatter(
-                x=x_vals,
-                y=y_r,
-                mode='lines',
-                name='μ Rendah',
-                line=dict(color='#EF4444', width=2.5),
-                hovertemplate='x: %{x:.2f}<br>μ Rendah: %{y:.3f}<extra></extra>'
-            ))
-
-            # Garis biru: μ Tinggi (Naik)
-            fig_in.add_trace(go.Scatter(
-                x=x_vals,
-                y=y_t,
-                mode='lines',
-                name='μ Tinggi',
-                line=dict(color='#3B28CC', width=2.5),
-                hovertemplate='x: %{x:.2f}<br>μ Tinggi: %{y:.3f}<extra></extra>'
-            ))
-
-            # Garis putus-putus vertikal di titik potong x = (a+b)/2
-            fig_in.add_vline(
-                x=x_potong,
-                line_dash="dash",
-                line_color="#CBD5E1",
-                line_width=1.5
+    with col_data:
+        with st.container(key="card_data"):
+            card_head(
+                "Skor tiap tempat",
+                "Ketik angka atau pakai tombol plus dan minus.",
+                '<span class="badge gray">Skala 1 sampai 5</span>',
+                dot="#4F46E5",
             )
-
-            # Titik potong ungu dengan marker
-            fig_in.add_trace(go.Scatter(
-                x=[x_potong],
-                y=[0.5],
-                mode='markers',
-                name=f'Titik Potong ({x_potong:g}; 0.5)',
-                marker=dict(color='#7C3AED', size=8, line=dict(color='#FFFFFF', width=2)),
-                hovertemplate=f'Titik Potong: ({x_potong:g}, 0.500)<extra></extra>'
-            ))
-
-            # Nilai kriteria tempat nongkrong yang sedang aktif
-            crit_idx = st.session_state.selected_crit_idx
-            active_val = float(st.session_state.dataset[st.session_state.selected_alt][crit_idx])
-            mu_r_act = mu_rendah(active_val, a, b)
-            mu_t_act = mu_tinggi(active_val, a, b)
-
-            # Tambahkan penanda hanya jika tidak bertumpuk persis di titik potong
-            if abs(active_val - x_potong) > 0.08:
-                fig_in.add_vline(
-                    x=active_val,
-                    line_dash="dot",
-                    line_color="#10B981",
-                    line_width=1.5
-                )
-                fig_in.add_annotation(
-                    x=active_val,
-                    y=0.92,
-                    text=f"{st.session_state.selected_alt}: {active_val:g}",
-                    showarrow=True,
-                    arrowhead=2,
-                    arrowsize=1,
-                    arrowwidth=1.2,
-                    arrowcolor="#10B981",
-                    ax=0,
-                    ay=-22,
-                    font=dict(family="Plus Jakarta Sans", size=10, color="#065F46"),
-                    bgcolor="#ECFDF5",
-                    bordercolor="#A7F3D0",
-                    borderwidth=1,
-                    borderpad=3
+            hdr = st.columns([1.5, 1, 1, 1, 1, 1])
+            hdr[0].markdown('<div class="th left">Tempat</div>', unsafe_allow_html=True)
+            for j in range(N_CRIT):
+                hdr[j + 1].markdown(
+                    f'<div class="th">C{j + 1}<small>{CRITERIA_SHORT[j]}</small></div>',
+                    unsafe_allow_html=True,
                 )
 
-            fig_in.update_layout(
-                xaxis=dict(
-                    title=dict(text=f"Skor {active_crit_name} (x)", font=dict(size=11, color="#6B7280", family="Plus Jakarta Sans")),
-                    range=[x_plot_min - 0.05, x_plot_max + 0.05],
-                    gridcolor="#F1F5F9",
-                    zerolinecolor="#E2E8F0",
-                    linecolor="#E2E8F0",
-                    tickfont=dict(size=10, color="#6B7280")
-                ),
-                yaxis=dict(
-                    title=dict(text="Derajat Keanggotaan (μ)", font=dict(size=11, color="#6B7280", family="Plus Jakarta Sans")),
-                    range=[-0.05, 1.05],
-                    gridcolor="#F1F5F9",
-                    zerolinecolor="#E2E8F0",
-                    linecolor="#E2E8F0",
-                    tickfont=dict(size=10, color="#6B7280")
-                ),
-                legend=dict(
-                    orientation="h",
-                    yanchor="top",
-                    y=-0.22,
-                    xanchor="center",
-                    x=0.5,
-                    font=dict(family="Plus Jakarta Sans", size=10.5, color="#4B5563")
-                ),
-                plot_bgcolor="#FFFFFF",
-                paper_bgcolor="#FFFFFF",
-                height=320,
-                margin=dict(l=48, r=20, t=15, b=55)
+            for n in ALT_NAMES:
+                row = st.columns([1.5, 1, 1, 1, 1, 1])
+                sel_cls = "selected" if n == sel_alt else ""
+                row[0].markdown(
+                    f'<div class="alt-name {sel_cls}"><span class="dot"></span><span>{n}</span></div>',
+                    unsafe_allow_html=True,
+                )
+                for j in range(N_CRIT):
+                    row[j + 1].number_input(
+                        f"{n} - {CRITERIA_SHORT[j]}",
+                        min_value=1.0,
+                        max_value=5.0,
+                        step=0.5,
+                        format="%g",
+                        key=f"cell_{n}_{j}",
+                        label_visibility="collapsed",
+                    )
+
+            st.write("")
+            st.button("Muat data contoh", on_click=load_sample, key="btn_load_sample")
+
+    with col_w:
+        with st.container(key="card_weights"):
+            card_head(
+                "Bobot kriteria",
+                "Seberapa penting tiap kriteria. Total selalu 100%.",
+                f'<span class="badge good">Total {sum(weights) * 100:.0f}%</span>',
+                dot="#059669",
             )
-
-            st.plotly_chart(fig_in, use_container_width=True, config={'displayModeBar': False})
-
-            # Container Rumus Dinamis di Bawah Grafik
-            st.markdown(f"""
-            <div class="stitch-formula-box">
-                <div class="formula-row">
-                    <span class="formula-label-red">μ Rendah(x):</span>
-                    <span class="formula-code">({b:g} - x) / {diff:g}</span>
+            rows = ""
+            for j, w in enumerate(weights):
+                rows += f"""
+                <div>
+                  <div class="w-top"><span>{CRITERIA_LONG[j]}</span><span><span class="pct">{w * 100:.0f}%</span><small>w = {num(w)}</small></span></div>
+                  <div class="w-bar"><div class="w-fill" style="width:{w / max(weights) * 92:.1f}%"></div></div>
                 </div>
-                <div class="formula-row">
-                    <span class="formula-label-blue">μ Tinggi(x):</span>
-                    <span class="formula-code">(x - {a:g}) / {diff:g}</span>
-                </div>
-                <div class="formula-eval-row">
-                    <span class="formula-eval-label">Skor {st.session_state.selected_alt} (x = {active_val:g}):</span>
-                    <span class="formula-eval-val">
-                        <span style="color: #DC2626;">μ_R = {mu_r_act:.3f}</span> • <span style="color: #3B28CC;">μ_T = {mu_t_act:.3f}</span>
-                    </span>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
-
-    # --- CARD KANAN: FUNGSI KEANGGOTAAN OUTPUT ---
-    with col_card_out:
-        with st.container(border=True):
-            mid = float(st.session_state.param_mid)
-            active_method = st.session_state.selected_method
-            active_m_label = "Tsukamoto" if active_method == "Tsukamoto" else (
-                "Sugeno Orde-0" if active_method == "Sugeno" else "Mamdani Centroid"
+                """
+            md(f'<div class="weights">{rows}</div>')
+            hint(
+                "Bobot dipakai untuk menentukan hasil tiap aturan: sebuah kombinasi dianggap <b>Layak</b> bila "
+                "total bobot kriteria yang bernilai Tinggi lebih dari 50%.",
             )
 
-            st.markdown(f"""
-            <div class="stitch-panel-header">
-                <div class="panel-title-group">
-                    <h3 class="panel-title-text"><span class="indicator-dot-green"></span><span>Fungsi Keanggotaan Output</span></h3>
-                    <p class="panel-subtitle-text">Model: {active_m_label}</p>
-                </div>
-                <span class="badge-tag-mono">Titik Tengah: {mid:.1f}</span>
-            </div>
-            """, unsafe_allow_html=True)
 
-            # Output Plotly Figure
-            z_vals = np.linspace(0.0, 100.0, 300)
-            y_out_tl = [mu_output_tidak_layak(z, 0.0, mid) for z in z_vals]
-            y_out_l = [mu_output_layak(z, mid, 100.0) for z in z_vals]
+# ---------------------------------------------------------------------------
+# TAB 2 - Kurva Fuzzy
+# ---------------------------------------------------------------------------
+with tabs[1]:
+    intro(
+        "Kurva fuzzy",
+        "Kurva ini mengubah skor 1 sampai 5 menjadi dua derajat: seberapa Rendah dan seberapa Tinggi. "
+        f"Titik dan garis putus pada grafik menunjukkan nilai <b>{sel_alt}</b>.",
+    )
 
-            fig_out = go.Figure()
-
-            # Tidak Layak (z <= mid) - Garis merah
-            fig_out.add_trace(go.Scatter(
-                x=z_vals,
-                y=y_out_tl,
-                mode='lines',
-                name=f'Tidak Layak (z ≤ {mid:g})',
-                line=dict(color='#EF4444', width=2.5),
-                hovertemplate='z: %{x:.2f}<br>μ Tidak Layak: %{y:.3f}<extra></extra>'
-            ))
-
-            # Layak (z >= mid) - Garis hijau toska
-            fig_out.add_trace(go.Scatter(
-                x=z_vals,
-                y=y_out_l,
-                mode='lines',
-                name=f'Layak (z ≥ {mid:g})',
-                line=dict(color='#10B981', width=2.5),
-                hovertemplate='z: %{x:.2f}<br>μ Layak: %{y:.3f}<extra></extra>'
-            ))
-
-            # Garis putus-putus vertikal di titik pisah z = mid
-            fig_out.add_vline(
-                x=mid,
-                line_dash="dash",
-                line_color="#CBD5E1",
-                line_width=1.5
-            )
-
-            # Penanda skor tempat nongkrong yang sedang aktif
-            active_z = float(current_df.loc[current_df["Alternatif"] == st.session_state.selected_alt, active_method].values[0])
-            fig_out.add_vline(
-                x=active_z,
-                line_dash="dot",
-                line_color="#3B28CC",
-                line_width=1.5
-            )
-            fig_out.add_annotation(
-                x=active_z,
-                y=0.92,
-                text=f"<b>{st.session_state.selected_alt}</b>: {active_z:.2f}",
-                showarrow=True,
-                arrowhead=2,
-                arrowsize=1,
-                arrowwidth=1.2,
-                arrowcolor="#3B28CC",
-                ax=0,
-                ay=-22,
-                font=dict(family="Plus Jakarta Sans", size=10, color="#1E1B2E"),
-                bgcolor="#EEF2FF",
-                bordercolor="#C7D2FE",
-                borderwidth=1,
-                borderpad=3
-            )
-
-            fig_out.update_layout(
-                xaxis=dict(
-                    title=dict(text="Nilai Kelayakan (z ∈ [0, 100])", font=dict(size=11, color="#6B7280", family="Plus Jakarta Sans")),
-                    range=[-2, 102],
-                    gridcolor="#F1F5F9",
-                    zerolinecolor="#E2E8F0",
-                    linecolor="#E2E8F0",
-                    tickfont=dict(size=10, color="#6B7280")
-                ),
-                yaxis=dict(
-                    title=dict(text="Derajat Keanggotaan (μ)", font=dict(size=11, color="#6B7280", family="Plus Jakarta Sans")),
-                    range=[-0.05, 1.05],
-                    gridcolor="#F1F5F9",
-                    zerolinecolor="#E2E8F0",
-                    linecolor="#E2E8F0",
-                    tickfont=dict(size=10, color="#6B7280")
-                ),
-                legend=dict(
-                    orientation="h",
-                    yanchor="top",
-                    y=-0.22,
-                    xanchor="center",
-                    x=0.5,
-                    font=dict(family="Plus Jakarta Sans", size=10.5, color="#4B5563")
-                ),
-                plot_bgcolor="#FFFFFF",
-                paper_bgcolor="#FFFFFF",
-                height=320,
-                margin=dict(l=48, r=20, t=15, b=55)
-            )
-
-            st.plotly_chart(fig_out, use_container_width=True, config={'displayModeBar': False})
-
-            # Container Rumus Output Sesuai Model Aktif
-            if active_method == "Tsukamoto":
-                st.markdown(f"""
-                <div class="stitch-formula-box">
-                    <div class="formula-row">
-                        <span class="formula-label-red">z_Tidak Layak:</span>
-                        <span class="formula-code">{mid:g} - (α × {mid:g})</span>
-                    </div>
-                    <div class="formula-row">
-                        <span class="formula-label-green">z_Layak:</span>
-                        <span class="formula-code">{mid:g} + (α × {100.0 - mid:g})</span>
-                    </div>
-                    <div class="formula-eval-row">
-                        <span class="formula-eval-label">Defuzzifikasi Tsukamoto:</span>
-                        <span class="formula-eval-val" style="color: #3B28CC;">z* = Σ(αi · zi) / Σ(αi)</span>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-            elif active_method == "Sugeno":
-                st.markdown("""
-                <div class="stitch-formula-box">
-                    <div class="formula-row">
-                        <span class="formula-label-red">z_Tidak Layak:</span>
-                        <span class="formula-code">k_TL = 25.0 (Singleton)</span>
-                    </div>
-                    <div class="formula-row">
-                        <span class="formula-label-green">z_Layak:</span>
-                        <span class="formula-code">k_L = 75.0 (Singleton)</span>
-                    </div>
-                    <div class="formula-eval-row">
-                        <span class="formula-eval-label">Defuzzifikasi Sugeno Orde-0:</span>
-                        <span class="formula-eval-val" style="color: #3B28CC;">z* = Σ(αi · ki) / Σ(αi)</span>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-            else:  # Mamdani
-                st.markdown("""
-                <div class="stitch-formula-box">
-                    <div class="formula-row">
-                        <span class="formula-label-purple">Luas Trapesium (A):</span>
-                        <span class="formula-code">A1 = 25α1(2 - α1) | A2 = 25α2(2 - α2)</span>
-                    </div>
-                    <div class="formula-row">
-                        <span class="formula-label-purple">Momen Trapesium (M):</span>
-                        <span class="formula-code">M1 = (2500/6)α1(3-3α1+α1²) | M2 = ...</span>
-                    </div>
-                    <div class="formula-eval-row">
-                        <span class="formula-eval-label">Defuzzifikasi Centroid:</span>
-                        <span class="formula-eval-val" style="color: #3B28CC;">z* = (M1 + M2) / (A1 + A2)</span>
-                    </div>
-                </div>
-                """, unsafe_allow_html=True)
-
-    # 3. Bottom Accordion: Atur Batas Fungsi Keanggotaan (Fitur F3)
-    with st.expander("▶  Atur Batas Fungsi Keanggotaan (Fitur F3)", expanded=False):
-        st.markdown("""
-        <div style="font-size: 0.825rem; color: #6B7280; margin-bottom: 0.85rem;">
-            Konfigurasi batas bawah (a) dan batas atas (b) kriteria input serta titik pisah kelayakan output (mid). Perubahan akan otomatis mengkalkulasi ulang kurva dan formula.
-        </div>
-        """, unsafe_allow_html=True)
-
-        c_f3_1, c_f3_2, c_f3_3, c_f3_4 = st.columns([1.0, 1.0, 1.0, 1.2], gap="medium", vertical_alignment="bottom")
-
-        with c_f3_1:
-            new_a = st.number_input(
-                "Batas Bawah Input (a)",
-                min_value=0.0,
-                max_value=float(st.session_state.param_b - 0.5),
-                value=float(st.session_state.param_a),
-                step=0.5,
-                format="%.1f",
-                key="input_f3_a"
-            )
-            if new_a != st.session_state.param_a:
-                st.session_state.param_a = new_a
-                st.rerun()
-
-        with c_f3_2:
-            new_b = st.number_input(
-                "Batas Atas Input (b)",
-                min_value=float(st.session_state.param_a + 0.5),
-                max_value=10.0,
-                value=float(st.session_state.param_b),
-                step=0.5,
-                format="%.1f",
-                key="input_f3_b"
-            )
-            if new_b != st.session_state.param_b:
-                st.session_state.param_b = new_b
-                st.rerun()
-
-        with c_f3_3:
-            new_mid = st.number_input(
-                "Titik Tengah Output (mid)",
-                min_value=10.0,
-                max_value=90.0,
-                value=float(st.session_state.param_mid),
-                step=5.0,
-                format="%.1f",
-                key="input_f3_mid"
-            )
-            if new_mid != st.session_state.param_mid:
-                st.session_state.param_mid = new_mid
-                st.rerun()
-
-        with c_f3_4:
-            if st.button("↺ Reset ke Default", key="reset_f3_btn", use_container_width=True):
-                st.session_state.param_a = 1.0
-                st.session_state.param_b = 5.0
-                st.session_state.param_mid = 50.0
-                st.rerun()
-
-
-
-# -----------------------------------------------------------------------------
-# TAB 3: PROSES HITUNG
-# -----------------------------------------------------------------------------
-with main_tabs[2]:
-    c_sel1, c_sel2 = st.columns([1.5, 1.0])
-    with c_sel1:
-        chosen_inspect = st.selectbox(
-            "Pilih Tempat Nongkrong untuk Dianalisis",
-            options=list(st.session_state.dataset.keys()),
-            index=list(st.session_state.dataset.keys()).index(st.session_state.selected_alt)
+    top_l, top_r = st.columns([1.0, 2.0], vertical_alignment="bottom")
+    with top_l:
+        st.selectbox(
+            "Kriteria yang ditampilkan",
+            options=list(range(N_CRIT)),
+            format_func=lambda i: CRITERIA_LONG[i],
+            key="crit_idx",
         )
-        if chosen_inspect != st.session_state.selected_alt:
-            st.session_state.selected_alt = chosen_inspect
-            st.rerun()
+    crit_idx = int(ss["crit_idx"])
+    crit_name = CRITERIA_LONG[crit_idx]
+    x_val = dataset[sel_alt][crit_idx]
+    mu_r = mu_rendah(x_val, a_par, b_par)
+    mu_t = mu_tinggi(x_val, a_par, b_par)
+    diff = (b_par - a_par) or 1.0
 
-    st.markdown(f"""
-    <div class="stitch-panel-card">
-        <h3 class="panel-title-text">Rincian Perhitungan: <span style="color:#3B28CC;">{st.session_state.selected_alt}</span></h3>
-        <p style="color:#6B7280; font-size:0.85rem; margin-top:0.25rem;">
-            Metode Inferensi: <b>{st.session_state.selected_method}</b>
-        </p>
+    c_in, c_out = st.columns(2, gap="large")
+
+    with c_in:
+        with st.container(key="card_curve_in"):
+            card_head(
+                "Input: Rendah dan Tinggi",
+                crit_name,
+                f'<span class="badge gray">a = {a_par:g}, b = {b_par:g}</span>',
+                dot=COL_TINGGI,
+            )
+            xs = np.linspace(max(0.0, a_par - 0.3), b_par + 0.3, 200)
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(
+                x=xs, y=[mu_rendah(x, a_par, b_par) for x in xs], name="Rendah", mode="lines",
+                line=dict(color=COL_RENDAH, width=3), fill="tozeroy", fillcolor="rgba(244,63,94,.07)",
+                hovertemplate="x = %{x:.2f}<br>Rendah = %{y:.3f}<extra></extra>",
+            ))
+            fig.add_trace(go.Scatter(
+                x=xs, y=[mu_tinggi(x, a_par, b_par) for x in xs], name="Tinggi", mode="lines",
+                line=dict(color=COL_TINGGI, width=3), fill="tozeroy", fillcolor="rgba(79,70,229,.07)",
+                hovertemplate="x = %{x:.2f}<br>Tinggi = %{y:.3f}<extra></extra>",
+            ))
+            fig.add_vline(x=x_val, line_dash="dot", line_color="#667085", line_width=1.5)
+            fig.add_trace(go.Scatter(
+                x=[x_val, x_val], y=[mu_r, mu_t], mode="markers", showlegend=False,
+                marker=dict(size=11, color=[COL_RENDAH, COL_TINGGI], line=dict(color="#FFFFFF", width=2)),
+                hovertemplate="x = %{x:g}<br>derajat = %{y:.3f}<extra></extra>",
+            ))
+            fig.add_annotation(
+                x=x_val, y=1.0, text=f"<b>{sel_alt}</b>: {x_val:g}", showarrow=False, yshift=14,
+                font=dict(size=11, color="#1B1F3B"),
+            )
+            fig.update_xaxes(title_text="Skor (x)", range=[xs[0], xs[-1]])
+            fig.update_yaxes(title_text="Derajat keanggotaan", range=[-0.05, 1.12])
+            show_chart(style_fig(fig))
+
+            md(f"""
+            <div class="formula">
+              <div class="formula-row"><span class="k c-bad">Rendah(x)</span><code>({b_par:g} - x) / {diff:g}</code></div>
+              <div class="formula-row"><span class="k c-primary">Tinggi(x)</span><code>(x - {a_par:g}) / {diff:g}</code></div>
+              <div class="formula-row result"><span class="k">Untuk x = {x_val:g}</span>
+                <code><span class="c-bad">Rendah = {num(mu_r, 3)}</span> dan <span class="c-primary">Tinggi = {num(mu_t, 3)}</span></code></div>
+            </div>
+            """)
+
+    with c_out:
+        with st.container(key="card_curve_out"):
+            card_head(
+                "Output: Tidak Layak dan Layak",
+                f"Skor kelayakan 0 sampai 100, metode {METHODS[method]['label']}",
+                '<span class="badge gray">Titik pisah 50</span>',
+                dot=COL_LAYAK,
+            )
+            zs = np.linspace(0, 100, 201)
+            fig2 = go.Figure()
+            fig2.add_trace(go.Scatter(
+                x=zs, y=[mu_output_tidak_layak(z, 0.0, 50.0) for z in zs], name="Tidak Layak", mode="lines",
+                line=dict(color=COL_RENDAH, width=3), fill="tozeroy", fillcolor="rgba(244,63,94,.07)",
+                hovertemplate="z = %{x:.1f}<br>Tidak Layak = %{y:.3f}<extra></extra>",
+            ))
+            fig2.add_trace(go.Scatter(
+                x=zs, y=[mu_output_layak(z, 50.0, 100.0) for z in zs], name="Layak", mode="lines",
+                line=dict(color=COL_LAYAK, width=3), fill="tozeroy", fillcolor="rgba(5,150,105,.07)",
+                hovertemplate="z = %{x:.1f}<br>Layak = %{y:.3f}<extra></extra>",
+            ))
+            z_now = float(score_of[sel_alt])
+            fig2.add_vline(x=z_now, line_dash="dot", line_color=mcolor, line_width=2)
+            fig2.add_annotation(
+                x=z_now, y=1.0, text=f"<b>{sel_alt}</b>: {num(z_now)}", showarrow=False, yshift=14,
+                font=dict(size=11, color=mcolor),
+            )
+            fig2.update_xaxes(title_text="Skor kelayakan (z)", range=[-2, 102])
+            fig2.update_yaxes(title_text="Derajat keanggotaan", range=[-0.05, 1.12])
+            show_chart(style_fig(fig2))
+
+            if method == "Tsukamoto":
+                formula = """
+                <div class="formula-row"><span class="k c-bad">Tidak Layak</span><code>z = 50 - 50 x alpha</code></div>
+                <div class="formula-row"><span class="k c-good">Layak</span><code>z = 50 + 50 x alpha</code></div>
+                <div class="formula-row result"><span class="k">Skor akhir</span><code>z* = jumlah(alpha x z) / jumlah(alpha)</code></div>
+                """
+            elif method == "Sugeno":
+                formula = """
+                <div class="formula-row"><span class="k c-bad">Tidak Layak</span><code>k = 25 (konstanta)</code></div>
+                <div class="formula-row"><span class="k c-good">Layak</span><code>k = 75 (konstanta)</code></div>
+                <div class="formula-row result"><span class="k">Skor akhir</span><code>z* = jumlah(alpha x k) / jumlah(alpha)</code></div>
+                """
+            else:
+                formula = """
+                <div class="formula-row"><span class="k">Luas</span><code>A = 25 x alpha x (2 - alpha)</code></div>
+                <div class="formula-row"><span class="k">Momen</span><code>M dihitung per kelas, lalu dijumlah</code></div>
+                <div class="formula-row result"><span class="k">Skor akhir</span><code>z* = (M1 + M2) / (A1 + A2)</code></div>
+                """
+            md(f'<div class="formula">{formula}</div>')
+
+    with st.expander("Atur batas kurva input (a dan b)"):
+        st.caption(
+            "Batas bawah a dan batas atas b menentukan di skor berapa sebuah kriteria dianggap sepenuhnya "
+            "Rendah atau sepenuhnya Tinggi. Bawaannya 1 dan 5, sama dengan skala penilaian."
+        )
+        p1, p2, p3 = st.columns([1, 1, 1], vertical_alignment="bottom")
+        p1.number_input(
+            "Batas bawah (a)", min_value=0.0, max_value=float(ss["param_b"]) - 0.5,
+            step=0.5, format="%.1f", key="param_a",
+        )
+        p2.number_input(
+            "Batas atas (b)", min_value=float(ss["param_a"]) + 0.5, max_value=10.0,
+            step=0.5, format="%.1f", key="param_b",
+        )
+        with p3:
+            st.button("Kembalikan ke 1 dan 5", key="btn_reset_ab", on_click=reset_ab)
+        st.caption("Titik pisah output dikunci di 50 agar hasil Mamdani tetap sama dengan hitungan manual.")
+
+
+# ---------------------------------------------------------------------------
+# TAB 3 - Proses Hitung
+# ---------------------------------------------------------------------------
+with tabs[2]:
+    intro(
+        f"Proses hitung: {sel_alt}",
+        f"Tiga tahap yang dilalui metode {METHODS[method]['label']}. Ganti tempat atau metode lewat sidebar.",
+    )
+
+    scores_now = dataset[sel_alt]
+    res = run_method(method, scores_now, weights, a_par, b_par)
+
+    md(f"""
+    <div class="steps">
+      <div class="step"><span class="n">1</span><div><b>Fuzzifikasi</b><span>Ubah tiap skor menjadi derajat Rendah dan Tinggi.</span></div></div>
+      <div class="step"><span class="n">2</span><div><b>Evaluasi aturan</b><span>Dari 32 aturan, {res["active_count"]} aktif. Kekuatannya disebut alpha.</span></div></div>
+      <div class="step"><span class="n">3</span><div><b>Defuzzifikasi</b><span>Gabungkan hasil aturan menjadi satu skor 0 sampai 100.</span></div></div>
     </div>
-    """, unsafe_allow_html=True)
+    """)
 
-    scores_now = st.session_state.dataset[st.session_state.selected_alt]
+    with st.expander("Tahap 1: Fuzzifikasi", expanded=True):
+        st.caption("Contoh: skor 3 dengan batas 1 sampai 5 berada tepat di tengah, jadi Rendah 0,5 dan Tinggi 0,5.")
+        fz = pd.DataFrame({
+            "Kriteria": CRITERIA_NAMES,
+            "Skor (x)": scores_now,
+            "Rendah": [mu_rendah(v, a_par, b_par) for v in scores_now],
+            "Tinggi": [mu_tinggi(v, a_par, b_par) for v in scores_now],
+        })
+        st.dataframe(
+            fz, hide_index=True, **STRETCH,
+            column_config={
+                "Skor (x)": st.column_config.NumberColumn(format="%g"),
+                "Rendah": st.column_config.ProgressColumn(min_value=0.0, max_value=1.0, format="%.3f"),
+                "Tinggi": st.column_config.ProgressColumn(min_value=0.0, max_value=1.0, format="%.3f"),
+            },
+        )
 
-    if st.session_state.selected_method == "Tsukamoto":
-        calc_res = calculate_tsukamoto(scores_now, weights=st.session_state.weights)
-    elif st.session_state.selected_method == "Sugeno":
-        calc_res = calculate_sugeno(scores_now, weights=st.session_state.weights)
-    else:
-        calc_res = calculate_mamdani(scores_now, weights=st.session_state.weights)
-
-    with st.expander("Tahap 1: Fuzzifikasi Nilai Input", expanded=True):
-        fuzz_table = []
-        for crit, val in zip(CRITERIA_NAMES, scores_now):
-            fuzz_table.append({
-                "Kriteria": crit,
-                "Nilai (x)": val,
-                "μ Rendah": f"{mu_rendah(val):.3f}",
-                "μ Tinggi": f"{mu_tinggi(val):.3f}"
-            })
-        st.dataframe(pd.DataFrame(fuzz_table), use_container_width=True)
-
-    with st.expander(f"Tahap 2: Evaluasi Aturan ({calc_res['active_count']} Rule Aktif dari 32)", expanded=True):
-        active_list = []
-        for r in calc_res["active_rules"]:
-            row_dict = {
-                "Rule": f"R{r['rule_id']}",
-                "Kombinasi Kondisi": " & ".join(r["antecedents"]),
-                "Konsekuen": r["consequent"],
-                "α-predikat": r["alpha"]
+    with st.expander(f"Tahap 2: Evaluasi aturan ({res['active_count']} aktif dari {res['total_rules']})", expanded=True):
+        st.caption(
+            "Hanya aturan aktif (alpha lebih dari 0) yang ditampilkan. Alpha adalah nilai terkecil dari "
+            "kelima derajat pada kondisi aturan itu."
+        )
+        rows = []
+        for r in sorted(res["active_rules"], key=lambda r: -r["alpha"]):
+            row = {
+                "Aturan": f"R{r['rule_id']}",
+                "Kondisi": ", ".join(f"C{i + 1} {lvl}" for i, lvl in enumerate(r["antecedents"])),
+                "Hasil": r["consequent"],
+                "Alpha": r["alpha"],
             }
             if "z_i" in r:
-                row_dict["z_i"] = r["z_i"]
-                row_dict["α · z_i"] = r["alpha_z"]
+                row["z"] = r["z_i"]
+                row["Alpha x z"] = r["alpha_z"]
             elif "k_i" in r:
-                row_dict["k_i"] = r["k_i"]
-                row_dict["α · k_i"] = r["alpha_k"]
-            active_list.append(row_dict)
-        st.dataframe(pd.DataFrame(active_list), use_container_width=True)
+                row["k"] = r["k_i"]
+                row["Alpha x k"] = r["alpha_k"]
+            rows.append(row)
+        rules_df = pd.DataFrame(rows)
+        cfg = {"Alpha": st.column_config.ProgressColumn(min_value=0.0, max_value=1.0, format="%.3f")}
+        for col in ("z", "k", "Alpha x z", "Alpha x k"):
+            if col in rules_df.columns:
+                cfg[col] = st.column_config.NumberColumn(format="%.3f")
+        st.dataframe(rules_df, hide_index=True, column_config=cfg, **STRETCH)
+        if method == "Mamdani":
+            st.caption(
+                f"Mamdani hanya memakai alpha terbesar tiap kelas: Tidak Layak = {num(res['alpha_1'], 3)}, "
+                f"Layak = {num(res['alpha_2'], 3)}. Rule lain tidak ikut menentukan hasil."
+            )
 
-    with st.expander("Tahap 3: Defuzzifikasi dan Hasil Akhir", expanded=True):
-        if st.session_state.selected_method == "Tsukamoto":
-            st.latex(r"z^* = \frac{\sum \alpha_i \cdot z_i}{\sum \alpha_i} = \frac{" + f"{calc_res['sum_alpha_z']:.4f}" + r"}{" + f"{calc_res['sum_alpha']:.4f}" + r"} = " + f"{calc_res['score']:.2f}")
-        elif st.session_state.selected_method == "Sugeno":
-            st.latex(r"z^* = \frac{\sum \alpha_i \cdot k_i}{\sum \alpha_i} = \frac{" + f"{calc_res['sum_alpha_k']:.4f}" + r"}{" + f"{calc_res['sum_alpha']:.4f}" + r"} = " + f"{calc_res['score']:.2f}")
+    with st.expander("Tahap 3: Defuzzifikasi dan skor akhir", expanded=True):
+        if method == "Tsukamoto":
+            st.latex(
+                r"z^* = \frac{\sum \alpha_i \cdot z_i}{\sum \alpha_i} = \frac{" + f"{res['sum_alpha_z']:.4f}"
+                + r"}{" + f"{res['sum_alpha']:.4f}" + r"} = " + f"{res['score']:.2f}"
+            )
+        elif method == "Sugeno":
+            st.latex(
+                r"z^* = \frac{\sum \alpha_i \cdot k_i}{\sum \alpha_i} = \frac{" + f"{res['sum_alpha_k']:.4f}"
+                + r"}{" + f"{res['sum_alpha']:.4f}" + r"} = " + f"{res['score']:.2f}"
+            )
         else:
-            st.latex(r"z^* = \frac{M_1 + M_2}{A_1 + A_2} = \frac{" + f"{calc_res['total_moment']:.4f}" + r"}{" + f"{calc_res['total_area']:.4f}" + r"} = " + f"{calc_res['score']:.2f}")
-
-
-# -----------------------------------------------------------------------------
-# TAB 4: HASIL & SIMULASI WHAT-IF
-# -----------------------------------------------------------------------------
-with main_tabs[3]:
-    winner = current_df.sort_values(by=f"Rank_{st.session_state.selected_method}").iloc[0]
-
-    st.markdown(f"""
-    <div style="background: linear-gradient(135deg, #F3F0FF 0%, #E8E5FF 100%); border: 1.5px solid rgba(59, 40, 204, 0.2); border-radius: 16px; padding: 1.5rem; margin-bottom: 1.5rem;">
-        <span style="font-size: 0.75rem; font-weight: 800; color: #3B28CC; text-transform: uppercase;">Rekomendasi Utama (#{winner[f'Rank_{st.session_state.selected_method}']})</span>
-        <h2 style="font-size: 1.85rem; font-weight: 800; color: #1E1B2E; margin: 0.25rem 0;">{winner['Alternatif']}</h2>
-        <p style="font-size: 0.95rem; color: #4B5563; margin-bottom: 0.5rem;">
-            Meraih skor kelayakan tertinggi <b>{winner[st.session_state.selected_method]:.2f} / 100</b> pada metode <b>{st.session_state.selected_method}</b>.
-        </p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    c_plot, c_whatif = st.columns([1.3, 1.0], gap="large")
-    with c_plot:
-        st.markdown('<div class="stitch-panel-card"><h3 class="panel-title-text">Ranking Skor Kelayakan</h3>', unsafe_allow_html=True)
-        bar_df = current_df.sort_values(by=st.session_state.selected_method, ascending=True)
-        fig_b = px.bar(
-            bar_df,
-            x=st.session_state.selected_method,
-            y="Alternatif",
-            orientation="h",
-            text=st.session_state.selected_method,
-            color=st.session_state.selected_method,
-            color_continuous_scale=["#C7D2FE", "#4F46E5", "#312E81"]
-        )
-        fig_b.update_traces(texttemplate='%{text:.2f}', textposition='outside')
-        fig_b.update_layout(
-            xaxis_title="Skor (0 - 100)",
-            yaxis_title="",
-            plot_bgcolor="#FAF8F6",
-            paper_bgcolor="#FFFFFF",
-            height=280,
-            coloraxis_showscale=False,
-            margin=dict(l=20, r=20, t=10, b=10)
-        )
-        st.plotly_chart(fig_b, use_container_width=True)
-        st.markdown('</div>', unsafe_allow_html=True)
-
-    with c_whatif:
-        st.markdown("""
-        <div class="stitch-panel-card">
-            <h3 class="panel-title-text">Playground What-If</h3>
-            <p style="font-size:0.8rem; color:#6B7280; margin-bottom:0.75rem;">Uji perubahan skor seketika:</p>
-        """, unsafe_allow_html=True)
-
-        sliders = []
-        base = st.session_state.dataset[st.session_state.selected_alt]
-        for idx, (cr, b_val) in enumerate(zip(CRITERIA_NAMES, base)):
-            val = st.slider(cr, 1.0, 5.0, float(b_val), 0.1, key=f"sl_whatif_{idx}")
-            sliders.append(val)
-
-        sim_t = calculate_tsukamoto(sliders)["score"]
-        sim_s = calculate_sugeno(sliders)["score"]
-        sim_m = calculate_mamdani(sliders)["score"]
-
-        st.markdown(f"""
-        <div style="background:#FAF8F6; padding:0.75rem; border-radius:10px; margin-top:0.75rem; font-size:0.9rem;">
-            <div>Tsukamoto: <b>{sim_t:.2f}</b></div>
-            <div>Sugeno: <b>{sim_s:.2f}</b></div>
-            <div>Mamdani: <b>{sim_m:.2f}</b></div>
+            st.latex(
+                r"z^* = \frac{M_1 + M_2}{A_1 + A_2} = \frac{" + f"{res['total_moment']:.4f}"
+                + r"}{" + f"{res['total_area']:.4f}" + r"} = " + f"{res['score']:.2f}"
+            )
+        verdict = "Layak" if res["score"] > 50 else "Tidak Layak"
+        badge_cls = "good" if res["score"] > 50 else "bad"
+        md(f"""
+        <div style="display:flex;align-items:center;gap:.7rem;margin-top:.5rem">
+          <span style="font-weight:800;font-size:1.25rem">Skor {num(res["score"])} / 100</span>
+          <span class="badge {badge_cls}">{verdict}</span>
         </div>
-        </div>
-        """, unsafe_allow_html=True)
+        """)
 
 
-# -----------------------------------------------------------------------------
-# TAB 5: PERBANDINGAN
-# -----------------------------------------------------------------------------
-with main_tabs[4]:
-    st.markdown('<div class="stitch-panel-card"><h3 class="panel-title-text">Komparasi Lintas Metode Fuzzy & SAW</h3>', unsafe_allow_html=True)
-    st.dataframe(
-        current_df[[
-            "Alternatif",
-            "Tsukamoto", "Rank_Tsukamoto",
-            "Sugeno", "Rank_Sugeno",
-            "Mamdani", "Rank_Mamdani",
-            "SAW_Terkoreksi", "Rank_SAW_Terkoreksi",
-            "SAW_Deck_Asli", "Rank_SAW_Deck_Asli"
-        ]],
-        use_container_width=True
+# ---------------------------------------------------------------------------
+# TAB 4 - Hasil & What-If
+# ---------------------------------------------------------------------------
+with tabs[3]:
+    intro(
+        "Hasil dan simulasi what-if",
+        "Peringkat di kiri mengikuti metode yang dipilih. Di kanan, geser skor untuk melihat apa yang terjadi "
+        "kalau sebuah tempat berubah.",
     )
-    st.markdown('</div>', unsafe_allow_html=True)
+
+    col_res, col_wi = st.columns([1.35, 1.0], gap="large")
+
+    with col_res:
+        with st.container(key="card_winner"):
+            top = best_names[0]
+            contrib = sorted(
+                zip(CRITERIA_SHORT, dataset[top], weights), key=lambda t: t[1] * t[2], reverse=True
+            )[:2]
+            if len(best_names) > 1:
+                joined = " dan ".join(best_names)
+                if method == "Mamdani":
+                    why = (
+                        f"{joined} mendapat skor yang sama pada metode Mamdani. Agregasi max hanya memakai "
+                        "alpha terbesar tiap kelas, sehingga selisih kecil antar tempat ikut hilang. "
+                        "Lihat metode Tsukamoto untuk pembeda."
+                    )
+                else:
+                    why = f"{joined} mendapat skor yang sama."
+            else:
+                why = (
+                    f"Sumbangan terbesar datang dari {contrib[0][0]} (skor {contrib[0][1]:g}) dan "
+                    f"{contrib[1][0]} (skor {contrib[1][1]:g}), setelah dikalikan bobot."
+                )
+            md(f"""
+            <div class="winner-label">Rekomendasi metode {METHODS[method]["label"]}</div>
+            <div class="winner-name">{" & ".join(best_names)}</div>
+            <div class="winner-text">{why}</div>
+            <div class="gauge-wrap">
+              {gauge_html(best_score, mcolor)}
+              <div class="gauge-scale"><span>0 Tidak Layak</span><b style="color:var(--ink)">{num(best_score)}</b><span>Layak 100</span></div>
+            </div>
+            """)
+
+        st.write("")
+        with st.container(key="card_ranking"):
+            card_head("Peringkat lengkap", "Garis tegak di tengah batang adalah skor 50, batas antara Tidak Layak dan Layak.")
+            rows_html = ""
+            for _, r in df_sorted.iterrows():
+                n = r["Alternatif"]
+                first = "first" if int(r[rank_col]) == 1 else ""
+                sel = "sel" if n == sel_alt else ""
+                rows_html += f"""
+                <div class="rank-row {sel}">
+                  <div class="rank-no {first}">{int(r[rank_col])}</div>
+                  <div class="rank-name">{n}</div>
+                  <div class="gauge-col">{gauge_html(float(r[method]), mcolor)}</div>
+                  <div class="rank-score">{num(float(r[method]))}</div>
+                </div>
+                """
+            md(f'<div class="rank-list">{rows_html}</div>')
+
+    with col_wi:
+        with st.container(key="card_whatif"):
+            card_head(
+                f"What-if: {sel_alt}",
+                "Geser skor untuk mencoba skenario. Data asli tidak berubah.",
+                dot="#D97706",
+            )
+            base = dataset[sel_alt]
+            sim = []
+            for j in range(N_CRIT):
+                sim.append(st.slider(
+                    CRITERIA_LONG[j], 1.0, 5.0, float(base[j]), 0.1,
+                    key=f"wi_{sel_alt}_{j}_{base[j]:g}",
+                ))
+            st.button("Samakan dengan data asli", on_click=reset_whatif, key="btn_reset_wi")
+
+            sim_ds = {k: list(v) for k, v in dataset.items()}
+            sim_ds[sel_alt] = sim
+            sim_df = evaluate_all(sim_ds, weights, a=a_par, b=b_par)
+            sim_row = sim_df[sim_df["Alternatif"] == sel_alt].iloc[0]
+            old_row = df[df["Alternatif"] == sel_alt].iloc[0]
+
+            tiles = ""
+            for m_key, meta in METHODS.items():
+                new_v = float(sim_row[m_key])
+                delta = new_v - float(old_row[m_key])
+                if abs(delta) < 0.005:
+                    d_cls, d_txt = "same", "tidak berubah"
+                else:
+                    d_cls = "up" if delta > 0 else "down"
+                    d_txt = f"{'naik' if delta > 0 else 'turun'} {num(abs(delta))}"
+                tiles += f"""
+                <div class="tile">
+                  <div class="m"><span class="dot" style="background:{meta['color']}"></span>{meta['label'].split()[0]}</div>
+                  <div class="v">{num(new_v)}</div>
+                  <div class="d {d_cls}">{d_txt}</div>
+                </div>
+                """
+            md(f'<div class="tiles">{tiles}</div>')
+
+            old_rank = int(old_row[rank_col])
+            new_rank = int(sim_row[rank_col])
+            if new_rank == old_rank:
+                hint(f"Peringkat {sel_alt} tetap <b>#{new_rank}</b> pada metode {METHODS[method]['label']}.")
+            else:
+                word = "naik" if new_rank < old_rank else "turun"
+                hint(
+                    f"Peringkat {sel_alt} {word} dari <b>#{old_rank}</b> menjadi <b>#{new_rank}</b> "
+                    f"pada metode {METHODS[method]['label']}.",
+                    "good" if new_rank < old_rank else "warn",
+                )
 
 
-# -----------------------------------------------------------------------------
-# TAB 6: ANALISIS & VALIDASI
-# -----------------------------------------------------------------------------
-with main_tabs[5]:
-    st.markdown("""
-    <div class="stitch-panel-card">
-        <h3 class="panel-title-text">Validasi Manual & Ekspor</h3>
-        <div style="background:#ECFDF5; border-left:4px solid #10B981; padding:0.75rem 1rem; border-radius:8px; margin: 1rem 0;">
-            <b style="color:#065F46; display: flex; align-items: center; gap: 0.35rem;">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#10B981" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-                <span>100% Selaras dengan Hitungan Manual</span>
-            </b>
-            <p style="margin:0.25rem 0 0; font-size:0.825rem; color:#065F46;">Seluruh 8 pengujian unit test pytest lulus sempurna.</p>
-        </div>
-    """, unsafe_allow_html=True)
-
-    csv_bytes = current_df.to_csv(index=False).encode('utf-8')
-    st.download_button(
-        label="Unduh Hasil CSV",
-        data=csv_bytes,
-        file_name="fuzzy_tempat_nongkrong_ranking.csv",
-        mime="text/csv",
-        use_container_width=True
+# ---------------------------------------------------------------------------
+# TAB 5 - Perbandingan
+# ---------------------------------------------------------------------------
+with tabs[4]:
+    intro(
+        "Perbandingan metode",
+        "Tiga metode fuzzy memakai rule dan kurva input yang sama, jadi selisih skor murni berasal dari cara "
+        "menggabungkan hasil aturan. SAW disertakan sebagai pembanding dari tugas sebelumnya.",
     )
-    st.markdown('</div>', unsafe_allow_html=True)
+
+    with st.container(key="card_cmp_chart"):
+        card_head("Skor tiap metode fuzzy", "Skala 0 sampai 100. Warna tiap metode sama di seluruh aplikasi.")
+        figc = go.Figure()
+        for m_key, meta in METHODS.items():
+            figc.add_trace(go.Bar(
+                x=df["Alternatif"], y=df[m_key], name=meta["label"], marker_color=meta["color"],
+                text=[num(v) for v in df[m_key]], textposition="outside",
+                hovertemplate="%{x}<br>" + meta["label"] + ": %{y:.2f}<extra></extra>",
+            ))
+        figc.add_hline(y=50, line_dash="dash", line_color="#C9CEE3", annotation_text="batas Layak 50",
+                       annotation_position="bottom right", annotation_font=dict(size=11, color="#667085"))
+        figc.update_layout(barmode="group", bargap=0.28, bargroupgap=0.06)
+        figc.update_yaxes(title_text="Skor kelayakan", range=[0, 100])
+        show_chart(style_fig(figc, 360))
+
+    st.write("")
+    cols_champ = st.columns(5)
+    champs = [
+        ("Tsukamoto", "Tsukamoto"), ("Sugeno", "Sugeno"), ("Mamdani", "Mamdani"),
+        ("SAW terkoreksi", "SAW_Terkoreksi"), ("SAW deck asli", "SAW_Deck_Asli"),
+    ]
+    for col, (lbl, key) in zip(cols_champ, champs):
+        names = winners_of(df, key)
+        col.markdown(
+            f'<div class="tile"><div class="m">{lbl}</div>'
+            f'<div class="v" style="font-size:1.05rem">{" & ".join(names)}</div>'
+            f'<div class="d same">juara</div></div>',
+            unsafe_allow_html=True,
+        )
+
+    st.write("")
+    t1, t2 = st.columns([1.5, 1.0], gap="large")
+    with t1:
+        with st.container(key="card_cmp_score"):
+            card_head("Tabel skor", "Fuzzy skala 0 sampai 100, SAW skala 0 sampai 1.")
+            score_df = df[["Alternatif", "Tsukamoto", "Sugeno", "Mamdani", "SAW_Terkoreksi", "SAW_Deck_Asli"]].rename(
+                columns={"SAW_Terkoreksi": "SAW terkoreksi", "SAW_Deck_Asli": "SAW deck asli"}
+            )
+            st.dataframe(
+                score_df, hide_index=True, **STRETCH,
+                column_config={
+                    "Tsukamoto": st.column_config.NumberColumn(format="%.2f"),
+                    "Sugeno": st.column_config.NumberColumn(format="%.2f"),
+                    "Mamdani": st.column_config.NumberColumn(format="%.2f"),
+                    "SAW terkoreksi": st.column_config.NumberColumn(format="%.3f"),
+                    "SAW deck asli": st.column_config.NumberColumn(format="%.3f"),
+                },
+            )
+    with t2:
+        with st.container(key="card_cmp_rank"):
+            card_head("Tabel peringkat", "Angka 1 berarti terbaik.")
+            rank_df = df[["Alternatif", "Rank_Tsukamoto", "Rank_Sugeno", "Rank_Mamdani",
+                          "Rank_SAW_Terkoreksi", "Rank_SAW_Deck_Asli"]].rename(columns={
+                "Rank_Tsukamoto": "Tsukamoto", "Rank_Sugeno": "Sugeno", "Rank_Mamdani": "Mamdani",
+                "Rank_SAW_Terkoreksi": "SAW terkoreksi", "Rank_SAW_Deck_Asli": "SAW deck asli",
+            })
+            st.dataframe(rank_df, hide_index=True, **STRETCH)
+
+    st.write("")
+    n1, n2 = st.columns(2, gap="large")
+    with n1:
+        hint(
+            "<b>Mengapa Mamdani bisa seri?</b> Agregasi max hanya memakai alpha terbesar untuk tiap kelas "
+            "(Layak dan Tidak Layak). Informasi dari aturan lain tidak ikut dihitung, sehingga dua tempat "
+            "dengan alpha terbesar yang sama mendapat skor yang sama."
+        )
+    with n2:
+        hint(
+            "<b>SAW terkoreksi vs deck asli.</b> Skor di deck sudah searah (5 selalu terbaik), jadi Harga dan "
+            "Jarak seharusnya diperlakukan sebagai benefit. Deck asli memperlakukan keduanya sebagai cost, "
+            "sehingga urutannya berbeda.",
+            "warn",
+        )
+
+
+# ---------------------------------------------------------------------------
+# TAB 6 - Analisis & Validasi
+# ---------------------------------------------------------------------------
+REFERENCE = {  # tabel hasil uji pada PRD bagian 6.5 (dibulatkan 1 desimal)
+    "Tsukamoto": {"Anindita": 57.5, "Cosan": 52.1, "Kalis Donut": 65.0, "Torte": 60.0},
+    "Sugeno": {"Anindita": 65.0, "Cosan": 51.4, "Kalis Donut": 70.0, "Torte": 60.0},
+    "Mamdani": {"Anindita": 50.0, "Cosan": 50.0, "Kalis Donut": 59.0, "Torte": 59.0},
+}
+
+
+@st.cache_data(show_spinner=False)
+def cached_sensitivity(ds_items: tuple, crit: int, w: tuple) -> pd.DataFrame:
+    ds = {n: list(v) for n, v in ds_items}
+    return calculate_sensitivity(ds, criterion_idx=crit, weights=list(w), steps=21)
+
+
+with tabs[5]:
+    intro(
+        "Analisis dan validasi",
+        "Cek apakah hasil aplikasi cocok dengan hitungan manual, lalu lihat seberapa mudah juara berganti "
+        "kalau satu kriteria berubah.",
+    )
+
+    is_default = (
+        all(dataset[n] == [float(v) for v in DEFAULT_DATASET[n]] for n in ALT_NAMES)
+        and a_par == 1.0 and b_par == 5.0
+    )
+
+    with st.container(key="card_validation"):
+        card_head(
+            "Validasi terhadap hitungan manual",
+            "Dibandingkan dengan tabel hasil uji pada dokumen PRD (dibulatkan 1 desimal, toleransi 0,05).",
+            dot="#059669",
+        )
+        if not is_default:
+            hint("Validasi hanya berlaku untuk data dan batas bawaan. Klik <b>Kembalikan ke data awal</b> di sidebar.", "warn")
+        else:
+            rows, ok_all = [], True
+            for m_key in METHODS:
+                for n in ALT_NAMES:
+                    app_v = float(df.loc[df["Alternatif"] == n, m_key].iloc[0])
+                    ref_v = REFERENCE[m_key][n]
+                    d = abs(app_v - ref_v)
+                    ok = d <= 0.05
+                    ok_all &= ok
+                    rows.append({"Metode": METHODS[m_key]["label"], "Tempat": n, "Aplikasi": app_v,
+                                 "Referensi": ref_v, "Selisih": d, "Status": "Sesuai" if ok else "Beda"})
+
+            # Hitungan tangan Kalis Donut (Tsukamoto): jumlah alpha = 2,5 ; jumlah alpha x z = 162,5 ; z = 65,0
+            kd = calculate_tsukamoto(dataset["Kalis Donut"], weights=weights, a=a_par, b=b_par)
+            hand_ok = (
+                abs(kd["sum_alpha"] - 2.5) < 0.001
+                and abs(kd["sum_alpha_z"] - 162.5) < 0.001
+                and abs(kd["score"] - 65.0) < 0.001
+                and kd["active_count"] == 8
+            )
+            ok_all &= hand_ok
+
+            if ok_all:
+                hint(
+                    f"<b>Seluruh {len(rows)} skor sesuai referensi.</b> Hitungan tangan Kalis Donut dengan Tsukamoto "
+                    "(8 rule aktif, jumlah alpha 2,5, jumlah alpha x z 162,5, skor 65,0) juga cocok dengan selisih di bawah 0,001.",
+                    "good",
+                )
+            else:
+                hint("Ada skor yang berbeda dari referensi. Periksa baris bertanda Beda pada tabel.", "warn")
+            st.dataframe(
+                pd.DataFrame(rows), hide_index=True, **STRETCH,
+                column_config={
+                    "Aplikasi": st.column_config.NumberColumn(format="%.4f"),
+                    "Referensi": st.column_config.NumberColumn(format="%.1f"),
+                    "Selisih": st.column_config.NumberColumn(format="%.4f"),
+                },
+            )
+
+    st.write("")
+    with st.container(key="card_sensitivity"):
+        card_head(
+            "Analisis sensitivitas",
+            f"Satu kriteria digeser dari 1 sampai 5, metode {METHODS[method]['label']}. "
+            "Titik tempat garis berpotongan adalah saat urutan berganti.",
+            dot=mcolor,
+        )
+        s_idx = st.selectbox(
+            "Kriteria yang digeser", options=list(range(N_CRIT)), index=1,
+            format_func=lambda i: CRITERIA_LONG[i], key="sens_idx",
+        )
+        ds_items = tuple((n, tuple(v)) for n, v in dataset.items())
+        sens = cached_sensitivity(ds_items, int(s_idx), tuple(weights))
+
+        figs = go.Figure()
+        palette = ["#4F46E5", "#0D9488", "#D97706", "#E11D48"]
+        for color, n in zip(palette, ALT_NAMES):
+            sub = sens[sens["Alternatif"] == n]
+            figs.add_trace(go.Scatter(
+                x=sub["Nilai_Kriteria"], y=sub[method], name=n, mode="lines",
+                line=dict(color=color, width=3),
+                hovertemplate=n + "<br>nilai = %{x:g}<br>skor = %{y:.2f}<extra></extra>",
+            ))
+        figs.update_xaxes(title_text=f"Skor {CRITERIA_LONG[s_idx]} (nilai yang sama dipakai untuk semua tempat)")
+        figs.update_yaxes(title_text="Skor kelayakan")
+        show_chart(style_fig(figs, 340))
+
+        piv = sens.pivot(index="Nilai_Kriteria", columns="Alternatif", values=method)
+        leader = piv.idxmax(axis=1)
+        changes = leader[leader != leader.shift()].iloc[1:]
+        if changes.empty:
+            hint(f"Juara tetap <b>{leader.iloc[0]}</b> di seluruh rentang 1 sampai 5 untuk kriteria ini.", "good")
+        else:
+            parts = ", ".join(f"mulai skor {idx:g} menjadi {nm}" for idx, nm in changes.items())
+            hint(f"Juara awal <b>{leader.iloc[0]}</b>; berganti {parts}.", "warn")
+        st.caption("Sensitivitas dihitung dengan batas kurva bawaan (a = 1, b = 5).")
+
+    st.write("")
+    with st.container(key="card_export"):
+        card_head("Ekspor hasil", "Unduh seluruh skor dan peringkat sebagai berkas CSV.")
+        st.download_button(
+            "Unduh hasil CSV",
+            data=df.to_csv(index=False).encode("utf-8"),
+            file_name="fuzzyspot_hasil.csv",
+            mime="text/csv",
+            type="primary",
+            key="dl_csv",
+        )
