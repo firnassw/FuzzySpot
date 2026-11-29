@@ -64,19 +64,19 @@ N_CRIT = len(CRITERIA_SHORT)
 METHODS = {
     "Tsukamoto": {
         "label": "Tsukamoto",
-        "radio": "Tsukamoto  :gray[metode utama]",
+        "tag": "Utama",
         "color": "#4F46E5",
-        "desc": "Tiap aturan menghasilkan satu angka. Angka-angka itu dirata-rata sesuai kekuatan aturannya.",
+        "desc": "Tiap aturan menghasilkan satu nilai z, lalu dirata-rata sesuai kekuatan aturannya.",
     },
     "Sugeno": {
         "label": "Sugeno Orde-0",
-        "radio": "Sugeno Orde-0",
+        "tag": "Konstanta",
         "color": "#0D9488",
-        "desc": "Aturan Layak selalu bernilai 75 dan Tidak Layak 25, lalu dirata-rata sesuai kekuatan aturan.",
+        "desc": "Aturan Layak bernilai 75 dan Tidak Layak 25, lalu dirata-rata terbobot.",
     },
     "Mamdani": {
         "label": "Mamdani Centroid",
-        "radio": "Mamdani Centroid",
+        "tag": "Titik Berat",
         "color": "#D97706",
         "desc": "Semua aturan digabung menjadi satu bidang, lalu dicari titik beratnya.",
     },
@@ -103,6 +103,10 @@ def num(x: float, n: int = 2) -> str:
 
 def rank_label(rank: int) -> str:
     return f"#{int(rank)}"
+
+
+def alt_slug(name: str) -> str:
+    return "".join(ch.lower() if ch.isalnum() else "_" for ch in name).strip("_")
 
 
 ICON_INFO = (
@@ -227,6 +231,14 @@ def reset_whatif() -> None:
         del ss[k]
 
 
+def select_method(m: str) -> None:
+    ss["selected_method"] = m
+
+
+def select_alt(name: str) -> None:
+    ss["selected_alt"] = name
+
+
 # Nilai terbaru dibaca dari key widget, jadi hasil tidak tertinggal satu langkah
 dataset = {n: [float(ss[f"cell_{n}_{j}"]) for j in range(N_CRIT)] for n in ALT_NAMES}
 weights = list(DEFAULT_WEIGHTS)
@@ -262,41 +274,79 @@ best_score = float(df.loc[df["Alternatif"] == best_names[0], method].iloc[0])
 # Sidebar
 # ---------------------------------------------------------------------------
 with st.sidebar:
+    alt_options = df_sorted["Alternatif"].tolist()
+    mcolor_on = {"Tsukamoto": "#818CF8", "Sugeno": "#2DD4BF", "Mamdani": "#FBBF24"}[method]
+    row_vars = [f'section[data-testid="stSidebar"] {{ --active-method: {mcolor}; }}']
+    for n in alt_options:
+        slug = alt_slug(n)
+        pct = max(0.0, min(100.0, float(score_of[n])))
+        if int(rank_of[n]) == 1:
+            r_bg, r_fg = "#E6F7F0", "#059669"
+            r_bg_on, r_fg_on = "rgba(52, 211, 153, .22)", "#6EE7B7"
+        else:
+            r_bg, r_fg = "#EEF0F7", "#667085"
+            r_bg_on, r_fg_on = "rgba(255, 255, 255, .14)", "#C7CBF5"
+        row_vars.append(
+            f".st-key-side_alt_{slug} {{"
+            f"--score-pct:{pct:.1f}%;"
+            f"--row-accent:{mcolor};"
+            f"--row-accent-on:{mcolor_on};"
+            f"--rank-bg:{r_bg};"
+            f"--rank-fg:{r_fg};"
+            f"--rank-bg-on:{r_bg_on};"
+            f"--rank-fg-on:{r_fg_on};}}"
+        )
+
     md(f"""
+    <style>{"".join(row_vars)}</style>
     <div class="side-brand">
-      <div class="mark">{logo_mark(26)}</div>
-      <div>
+      <div class="mark">{logo_mark(20)}</div>
+      <div class="brand-copy">
         <div class="name">FuzzySpot</div>
-        <div class="tag">Pilih tempat nongkrong</div>
+        <div class="tag">SPK Tempat Nongkrong</div>
       </div>
     </div>
     """)
 
-    md('<div class="side-label">Metode hitung</div>')
-    method = st.radio(
-        "Metode hitung",
-        options=list(METHODS.keys()),
-        format_func=lambda m: METHODS[m]["radio"],
-        key="selected_method",
-        label_visibility="collapsed",
-    )
-    mcolor = METHODS[method]["color"]
-    md(f'<div class="side-note">{METHODS[method]["desc"]}</div>')
+    md('<div class="side-sec-head"><span>Metode inferensi</span></div>')
+    with st.container(key="side_method_group"):
+        for m_key, meta in METHODS.items():
+            st.button(
+                f"**{meta['label']}** `{meta['tag']}`",
+                key=f"side_method_{m_key}",
+                type="primary" if m_key == method else "secondary",
+                on_click=select_method,
+                args=(m_key,),
+                **STRETCH,
+            )
+    md(f'<div class="side-desc">{METHODS[method]["desc"]}</div>')
 
-    md('<div class="side-label">Tempat nongkrong</div>')
-    alt_options = df_sorted["Alternatif"].tolist()
-    sel_alt = st.radio(
-        "Tempat nongkrong",
-        options=alt_options,
-        index=alt_options.index(sel_alt) if sel_alt in alt_options else 0,
-        format_func=lambda n: f"**{n}**  :gray[{rank_label(rank_of[n])}  {num(score_of[n])}]",
-        label_visibility="collapsed",
-    )
-    ss["selected_alt"] = sel_alt
-    md('<div class="side-note">Urut dari peringkat terbaik. Tempat yang dipilih dipakai di tab Kurva, Proses, dan What-If.</div>')
+    md("""
+    <div class="side-sec-head">
+      <span>Tempat nongkrong</span>
+      <span class="side-sec-meta">Skor</span>
+    </div>
+    """)
+    with st.container(key="side_alt_group"):
+        for n in alt_options:
+            st.button(
+                f"`{rank_label(rank_of[n])}` **{n}** *{num(score_of[n])}*",
+                key=f"side_alt_{alt_slug(n)}",
+                type="primary" if n == sel_alt else "secondary",
+                on_click=select_alt,
+                args=(n,),
+                **STRETCH,
+            )
+    md('<div class="side-hint">Dipakai pada tab Kurva, Proses, dan What-If.</div>')
 
-    md('<div class="side-label">Pengaturan</div>')
-    st.button("Kembalikan ke data awal", on_click=reset_all, key="btn_reset_all")
+    md('<div class="side-divider"></div>')
+    st.button(
+        "Kembalikan ke data awal",
+        icon=":material/restart_alt:",
+        on_click=reset_all,
+        key="btn_reset_all",
+        **STRETCH,
+    )
 
 
 # ---------------------------------------------------------------------------
